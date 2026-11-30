@@ -683,10 +683,14 @@ async fn system() -> Json<crate::system::SystemInfo> {
 
 #[derive(Deserialize)]
 struct PredictQuery {
+    #[serde(default)]
     w: usize,
+    #[serde(default)]
     h: usize,
     #[serde(default)]
     asset_id: Option<String>,
+    #[serde(default)]
+    prompt: Option<String>,
 }
 
 /// Turn a picture into build steps.
@@ -700,12 +704,13 @@ async fn predict(
     Query(q): Query<PredictQuery>,
     body: Bytes,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    if body.is_empty() {
+    let prompt = q.prompt.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if body.is_empty() && prompt.is_none() {
         return Err(ApiError::bad_request(
-            "POST the picture's pixels: the body must be the raw RGBA of a w x h image",
+            "Provide a picture (raw RGBA pixels) or a text prompt to generate CAD",
         ));
     }
-    if q.w == 0 || q.h == 0 || q.w * q.h > 4096 * 4096 {
+    if !body.is_empty() && (q.w == 0 || q.h == 0 || q.w * q.h > 4096 * 4096) {
         return Err(ApiError::bad_request(
             "w and h must describe a sensible picture",
         ));
@@ -743,7 +748,7 @@ async fn predict(
         .ok()
         .filter(|c| !c.trim().is_empty())
     {
-        match vision_command(&cmd, adapter.as_deref(), adapter_model.as_deref(), &body, q.w, q.h).await {
+        match vision_command(&cmd, adapter.as_deref(), adapter_model.as_deref(), &body, q.w, q.h, prompt).await {
             Ok(mut inference) => {
                 inference.source = format!("model: {cmd}");
                 return Ok(Json(serde_json::to_value(inference).unwrap_or_default()));
@@ -752,6 +757,14 @@ async fn predict(
                 "the configured vision model ({cmd}) did not answer, so the built-in geometric baseline was used instead: {e}"
             )),
         }
+    }
+
+    if body.is_empty() {
+        return Err(ApiError::bad_request(if notes.is_empty() {
+            "Text-to-CAD prompt generation requires CADFORGE_VISION (Qwen3-VL) to be configured".into()
+        } else {
+            notes.join("; ")
+        }));
     }
 
     let mut inference = match crate::vision::infer(&body, q.w, q.h) {
@@ -789,9 +802,15 @@ async fn vision_command(
     rgba: &[u8],
     w: usize,
     h: usize,
+    prompt: Option<&str>,
 ) -> Result<crate::vision::Inference, String> {
-    let path = std::env::temp_dir().join(format!("cadforge-predict-{}.rgba", uuid::Uuid::new_v4()));
-    std::fs::write(&path, rgba).map_err(|e| format!("could not stage the picture: {e}"))?;
+    let path = if rgba.is_empty() {
+        None
+    } else {
+        let p = std::env::temp_dir().join(format!("cadforge-predict-{}.rgba", uuid::Uuid::new_v4()));
+        std::fs::write(&p, rgba).map_err(|e| format!("could not stage the picture: {e}"))?;
+        Some(p)
+    };
 
     let mut command = if cfg!(windows) {
         let mut c = tokio::process::Command::new("cmd");
@@ -802,10 +821,15 @@ async fn vision_command(
         c.arg("-c").arg(cmd);
         c
     };
-    command
-        .env("CADFORGE_IMAGE", &path)
-        .env("CADFORGE_WIDTH", w.to_string())
-        .env("CADFORGE_HEIGHT", h.to_string());
+    if let Some(p) = &path {
+        command
+            .env("CADFORGE_IMAGE", p)
+            .env("CADFORGE_WIDTH", w.to_string())
+            .env("CADFORGE_HEIGHT", h.to_string());
+    }
+    if let Some(pr) = prompt {
+        command.env("CADFORGE_PROMPT", pr);
+    }
     if let Ok(cuda_vis) = std::env::var("CUDA_VISIBLE_DEVICES") {
         command.env("CUDA_VISIBLE_DEVICES", cuda_vis);
     }
@@ -818,7 +842,9 @@ async fn vision_command(
         command.env("CADFORGE_MODEL", model);
     }
     let out = command.output().await;
-    let _ = std::fs::remove_file(&path);
+    if let Some(p) = &path {
+        let _ = std::fs::remove_file(p);
+    }
 
     let out = out.map_err(|e| format!("could not run it: {e}"))?;
     if !out.status.success() {

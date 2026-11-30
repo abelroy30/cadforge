@@ -997,22 +997,42 @@ function drawVisionImage(img) {
 }
 
 async function runVision() {
-  if (!visionReady) { setVisionStatus("choose a picture first"); return; }
+  const promptEl = $("#vision-prompt");
+  const promptText = promptEl ? promptEl.value.trim() : "";
+  if (!visionReady && !promptText) {
+    setVisionStatus("upload a picture or enter a design prompt first");
+    return;
+  }
   const btn = $("#vision-run");
   const box = $("#vision-result");
   btn.disabled = true;
   box.textContent = "";
-  setVisionStatus("thinking...");
+  setVisionStatus("generating CAD steps...");
   try {
-    const c = $("#vision-canvas");
-    const data = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
-    let q = "/api/predict?w=" + c.width + "&h=" + c.height;
-    const asset = STATE.assets.find((a) => a.id === selectedAssetId);
-    if (asset && asset.kind === "image") q += "&asset_id=" + encodeURIComponent(asset.id);
+    let q = "/api/predict";
+    const params = [];
+    let body = null;
+    const headers = {};
+    if (visionReady) {
+      const c = $("#vision-canvas");
+      body = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      params.push("w=" + c.width, "h=" + c.height);
+      headers["content-type"] = "application/octet-stream";
+      const asset = STATE.assets.find((a) => a.id === selectedAssetId);
+      if (asset && asset.kind === "image") params.push("asset_id=" + encodeURIComponent(asset.id));
+    } else {
+      params.push("w=0", "h=0");
+    }
+    if (promptText) {
+      params.push("prompt=" + encodeURIComponent(promptText));
+      lastInputMeta = (visionReady ? "Picture + " : "Prompt: ") + promptText;
+    }
+    q += "?" + params.join("&");
+
     const res = await fetch(q, {
       method: "POST",
-      headers: { "content-type": "application/octet-stream" },
-      body: data,
+      headers,
+      body: body || new Uint8Array(0),
     });
     if (!res.ok) {
       let detail = res.statusText;
@@ -2031,6 +2051,10 @@ function wire() {
   });
 
   // Topbar Compare Input/Output & TensorBoard buttons
+  const btnVisionUpload = $("#btn-vision-upload");
+  if (btnVisionUpload) btnVisionUpload.addEventListener("click", () => { $("#vision-input").click(); });
+  const btnCmpUpload = $("#btn-cmp-upload");
+  if (btnCmpUpload) btnCmpUpload.addEventListener("click", () => { $("#vision-input").click(); });
   const btnCompare = $("#btn-compare-io");
   if (btnCompare) btnCompare.addEventListener("click", () => openCompareModal());
   const btnCompareClose = $("#btn-compare-close");

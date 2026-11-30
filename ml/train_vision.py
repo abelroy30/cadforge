@@ -407,7 +407,43 @@ def main():
             log(f"resuming training from checkpoint: {resume_ckpt}")
 
     log("training..." + (f" (TensorBoard: {tb_dir})" if has_tb else ""))
-    trainer.train(resume_from_checkpoint=resume_ckpt)
+
+    # 10-second live supervision heartbeat so progress, step, loss, and VRAM
+    # are always visible in the studio console & logs while training runs.
+    import threading
+    import time as _time
+
+    heartbeat_stop = threading.Event()
+    t_start = _time.time()
+
+    def _heartbeat():
+        while not heartbeat_stop.wait(10.0):
+            elapsed = int(_time.time() - t_start)
+            st = trainer.state
+            vram = (
+                f", vram={torch.cuda.memory_allocated() / 1024**3:.2f}GB"
+                if torch.cuda.is_available()
+                else ""
+            )
+            last_loss = None
+            if st.log_history:
+                for entry in reversed(st.log_history):
+                    if "loss" in entry:
+                        last_loss = entry["loss"]
+                        break
+            loss_str = f", loss={last_loss:.4f}" if last_loss is not None else ""
+            log(
+                f"[live 10s] elapsed={elapsed}s, step={st.global_step}/{st.max_steps}"
+                f"{loss_str}{vram}"
+            )
+
+    hb_thread = threading.Thread(target=_heartbeat, daemon=True)
+    hb_thread.start()
+    try:
+        trainer.train(resume_from_checkpoint=resume_ckpt)
+    finally:
+        heartbeat_stop.set()
+        hb_thread.join(timeout=2.0)
 
     # Score the held-out pairs. Without this the report says what was fed in, not
     # whether anything was learned - a falling training loss and a flat held-out

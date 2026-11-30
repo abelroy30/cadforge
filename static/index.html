@@ -163,10 +163,11 @@
     </section>
 
     <section data-tab="inspect" class="card">
-      <div class="card-head"><h2>Picture to steps</h2></div>
-      <p class="hint">Give the studio a picture and it will guess the build steps, then you can rebuild them as geometry.</p>
+      <div class="card-head"><h2>Picture &amp; Prompt to CAD</h2></div>
+      <p class="hint">Upload a picture, write a text prompt, or combine both to generate CAD operations and rebuild 3D geometry.</p>
       <div class="quick-samples">
         <span class="hint small">Quick test:</span>
+        <button type="button" class="primary mini" id="btn-vision-upload" title="Upload a CAD picture or screenshot from your computer">Upload picture&hellip;</button>
         <button type="button" class="ghost mini" id="btn-sample-plate" title="Load sample Plate image and test inference">Plate</button>
         <button type="button" class="ghost mini" id="btn-sample-box" title="Load sample Box image and test inference">Box</button>
         <button type="button" class="ghost mini" id="btn-sample-robot" title="Load sample Robot Dog image and test inference">Robot Dog</button>
@@ -177,9 +178,10 @@
         <span>Click to choose a picture, or drop one here</span>
       </div>
       <canvas id="vision-canvas" width="256" height="256"></canvas>
-      <p class="hint">The picture is scaled to fit 256 x 256 on a transparent background before it is sent.</p>
-      <button type="button" class="primary" id="vision-run" title="Send the picture and show the build steps the studio infers from it">Show the steps</button>
-      <div class="status" id="vision-status">no picture chosen</div>
+      <label class="hint small" for="vision-prompt" style="display:block;margin-top:6px;">Design prompt (optional if picture is uploaded, or use prompt alone)</label>
+      <textarea id="vision-prompt" rows="2" style="width:100%;margin:4px 0 8px;background:#0a0e13;color:#e2e8f0;border:1px solid #263140;border-radius:6px;padding:6px 8px;font-size:12px;" placeholder="e.g. 60x40x8mm steel plate with 4 corner M6 holes and 2mm fillets"></textarea>
+      <button type="button" class="primary" id="vision-run" title="Generate CAD operations from the uploaded picture and/or text prompt">Generate CAD steps</button>
+      <div class="status" id="vision-status">upload a picture or enter a prompt</div>
       <div id="vision-result"></div>
     </section>
 
@@ -258,7 +260,7 @@
     </div>
     <div class="compare-grid">
       <div class="compare-pane">
-        <div class="pane-head"><h3>Input Data (CAD / Snapshot)</h3><span class="hint small" id="compare-input-meta">No input loaded</span></div>
+        <div class="pane-head"><h3>Input Data (CAD / Snapshot)</h3><button type="button" class="ghost mini" id="btn-cmp-upload" title="Upload a test picture from your computer">Upload picture&hellip;</button><span class="hint small" id="compare-input-meta">No input loaded</span></div>
         <div class="compare-img-wrap">
           <img id="compare-input-img" alt="Input CAD snapshot" />
         </div>

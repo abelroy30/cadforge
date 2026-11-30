@@ -136,8 +136,9 @@ def main():
     image_path = os.environ.get("CADFORGE_IMAGE")
     width = int(os.environ.get("CADFORGE_WIDTH", "0"))
     height = int(os.environ.get("CADFORGE_HEIGHT", "0"))
-    if not image_path or not width or not height:
-        fail("CADFORGE_IMAGE, CADFORGE_WIDTH and CADFORGE_HEIGHT are all needed")
+    user_prompt = os.environ.get("CADFORGE_PROMPT", "").strip()
+    if not user_prompt and (not image_path or not width or not height):
+        fail("Provide either CADFORGE_IMAGE (+ WIDTH/HEIGHT) or CADFORGE_PROMPT")
 
     adapter = os.environ.get("CADFORGE_ADAPTER") or str(
         __import__("pathlib").Path("data") / "runs" / "adapter"
@@ -169,26 +170,20 @@ def main():
     except ImportError as exc:
         fail(f"the model stack is not installed ({exc})")
 
-    if not os.path.isfile(image_path):
-        fail("the picture the studio staged is missing")
-
-    if torch.cuda.is_available():
-        torch.backends.cuda.matmul.allow_tf32 = True
-        torch.backends.cudnn.allow_tf32 = True
-        if "CUDA_VISIBLE_DEVICES" not in os.environ and torch.cuda.device_count() > 1:
-            max_idx = max(range(torch.cuda.device_count()), key=lambda i: torch.cuda.get_device_properties(i).total_memory)
-            torch.cuda.set_device(max_idx)
-
-    # Decode image: support raw RGBA bytes as well as encoded files (PNG/JPEG/WebP)
-    raw = open(image_path, "rb").read()
-    try:
-        image = Image.open(image_path).convert("RGBA")
-        width, height = image.size
-    except Exception:
-        if len(raw) >= width * height * 4:
-            image = Image.frombytes("RGBA", (width, height), raw[: width * height * 4])
-        else:
-            fail("the staged picture is shorter than its stated size")
+    image = None
+    if image_path:
+        if not os.path.isfile(image_path):
+            fail("the picture the studio staged is missing")
+        # Decode image: support raw RGBA bytes as well as encoded files (PNG/JPEG/WebP)
+        raw = open(image_path, "rb").read()
+        try:
+            image = Image.open(image_path).convert("RGBA")
+            width, height = image.size
+        except Exception:
+            if len(raw) >= width * height * 4:
+                image = Image.frombytes("RGBA", (width, height), raw[: width * height * 4])
+            else:
+                fail("the staged picture is shorter than its stated size")
 
     prequantized = False
     cfg_path = os.path.join(model_id, "config.json")
@@ -234,16 +229,26 @@ def main():
         source = model_id
     model.eval()
 
-    messages = [
-        {
-            "role": "user",
-            "content": [{"type": "image"}, {"type": "text", "text": INSTRUCTION}],
-        }
-    ]
+    if torch.cuda.is_available():
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        if "CUDA_VISIBLE_DEVICES" not in os.environ and torch.cuda.device_count() > 1:
+            max_idx = max(range(torch.cuda.device_count()), key=lambda i: torch.cuda.get_device_properties(i).total_memory)
+            torch.cuda.set_device(max_idx)
+
+    prompt_text = INSTRUCTION
+    if user_prompt:
+        prompt_text += "\n\nUser design prompt: " + user_prompt
+
+    content = [{"type": "image"}, {"type": "text", "text": prompt_text}] if image is not None else [{"type": "text", "text": prompt_text}]
+    messages = [{"role": "user", "content": content}]
     text = processor.apply_chat_template(
         messages, tokenize=False, add_generation_prompt=True
     )
-    inputs = processor(text=[text], images=[image], return_tensors="pt")
+    if image is not None:
+        inputs = processor(text=[text], images=[image], return_tensors="pt")
+    else:
+        inputs = processor(text=[text], return_tensors="pt")
     inputs = {k: v.to(model.device) for k, v in inputs.items()}
 
     log("generating...")
