@@ -63,6 +63,11 @@ def describe(program):
     """The same prose shape the studio's build-history view uses."""
     steps = []
     for op in program.get("ops", []):
+        if isinstance(op, str):
+            steps.append({"op": op, "detail": ""})
+            continue
+        if not isinstance(op, dict):
+            continue
         kind = op.get("op", "op")
         if kind == "extrude":
             shape = op.get("profile", {}).get("shape", "profile")
