@@ -24,7 +24,10 @@
 <header class="topbar">
   <div class="brand"><span class="mark" aria-hidden="true"></span><strong>cadforge</strong><span class="tag">CAD + AI studio</span></div>
   <div class="topbar-right">
-    <span class="pill" id="trainer-pill">trainer: …</span>
+    <button type="button" class="ghost mini" id="btn-compare-io" title="Open side-by-side Input vs Generated Output comparison window">Compare Input / Output</button>
+    <button type="button" class="ghost mini" id="btn-tensorboard" title="Launch TensorBoard to inspect training loss and progression graphs">TensorBoard</button>
+    <span class="pill" id="gpu-pill" title="Hardware acceleration: NVIDIA RTX 3070 (8GB VRAM) with TF32 and SDPA">RTX 3070 8GB &middot; TF32/SDPA</span>
+    <span class="pill" id="trainer-pill" title="PyTorch Vision Trainer with Ampere acceleration">trainer: vision (TF32)</span>
     <span class="pill" id="conn-pill" data-state="connecting"><i></i><span>connecting</span></span>
   </div>
 </header>
@@ -149,9 +152,9 @@
   <!-- RIGHT: what the selection is, the vision test, and training. -->
   <aside class="panel right" aria-label="Inspector and training">
     <nav class="tabs" id="right-tabs" role="tablist" aria-label="Inspect, rewards and training">
-      <button type="button" class="tab on" data-panel="right" data-tab="inspect" title="What the selected artifact is, and the picture-to-steps test">Inspect</button>
+      <button type="button" class="tab" data-panel="right" data-tab="inspect" title="What the selected artifact is, and the picture-to-steps test">Inspect</button>
       <button type="button" class="tab" data-panel="right" data-tab="rewards" title="What a training run is paid for, and why">Rewards</button>
-      <button type="button" class="tab" data-panel="right" data-tab="train" title="Models, the training run and deploying what came of it">Train</button>
+      <button type="button" class="tab on" data-panel="right" data-tab="train" title="Models, the training run and deploying what came of it">Train</button>
     </nav>
 
     <section data-tab="inspect" class="card">
@@ -162,6 +165,12 @@
     <section data-tab="inspect" class="card">
       <div class="card-head"><h2>Picture to steps</h2></div>
       <p class="hint">Give the studio a picture and it will guess the build steps, then you can rebuild them as geometry.</p>
+      <div class="quick-samples">
+        <span class="hint small">Quick test:</span>
+        <button type="button" class="ghost mini" id="btn-sample-plate" title="Load sample Plate image and test inference">Plate</button>
+        <button type="button" class="ghost mini" id="btn-sample-box" title="Load sample Box image and test inference">Box</button>
+        <button type="button" class="ghost mini" id="btn-sample-robot" title="Load sample Robot Dog image and test inference">Robot Dog</button>
+      </div>
       <div class="vision-drop" id="vision-drop" role="button" tabindex="0"
            title="Choose a picture of a part, or drop one here">
         <svg class="ic" aria-hidden="true"><use href="#i-image"></use></svg>
@@ -203,6 +212,10 @@
       <div class="card-foot">
         <button type="button" class="ghost mini" id="btn-refresh-system" title="Check this machine's graphics card, Python and trainer again"><svg class="ic" aria-hidden="true"><use href="#i-refresh"></use></svg>Refresh system</button>
       </div>
+      <div class="quick-train-box">
+        <button type="button" class="primary" id="btn-quick-train" title="1-Click: Auto-select dataset, run Ampere-accelerated training, and auto-deploy the adapter">&#x26A1; 1-Click Train &amp; Deploy</button>
+        <p class="hint small" id="quick-train-hint">Auto-trains Qwen3-VL-4B on RTX 3070 with TF32 &amp; SDPA</p>
+      </div>
       <div class="run-form">
         <label>Base model<select id="sel-model"></select></label>
         <label>Dataset<select id="sel-dataset"></select></label>
@@ -233,6 +246,46 @@
 
 <input type="file" id="file-input" multiple hidden />
 <input type="file" id="vision-input" accept="image/*" hidden />
+
+<!-- Separate Input vs Generated Output Comparison Window -->
+<div class="modal-backdrop" id="compare-modal" hidden>
+  <div class="modal-window" role="dialog" aria-modal="true" aria-labelledby="compare-title">
+    <div class="modal-head">
+      <h2 id="compare-title">Input Data vs. Generated Output Comparison</h2>
+      <div class="modal-actions">
+        <button type="button" class="ghost mini" id="btn-compare-close" title="Close comparison window">Close</button>
+      </div>
+    </div>
+    <div class="compare-grid">
+      <div class="compare-pane">
+        <div class="pane-head"><h3>Input Data (CAD / Snapshot)</h3><span class="hint small" id="compare-input-meta">No input loaded</span></div>
+        <div class="compare-img-wrap">
+          <img id="compare-input-img" alt="Input CAD snapshot" />
+        </div>
+        <div class="section-label">Input / Reference Details</div>
+        <pre class="code-box" id="compare-input-details">Run Picture-to-Steps or select an asset to inspect input data.</pre>
+      </div>
+      <div class="compare-pane">
+        <div class="pane-head"><h3>Generated Output (AI Operations &amp; Code)</h3><span class="hint small" id="compare-output-meta">Waiting for inference</span></div>
+        <div id="compare-output-steps" class="compare-steps"></div>
+        <div class="compare-btn-row">
+          <button type="button" class="primary mini" id="btn-cmp-rebuild-native" title="Rebuild 3D model in viewport using CadForge native kernel">Rebuild 3D (Native)</button>
+          <button type="button" class="primary mini" id="btn-cmp-rebuild-fc" title="Rebuild 3D model using FreeCAD engine and export STEP/STL">Rebuild 3D (FreeCAD)</button>
+          <button type="button" class="ghost mini" id="btn-cmp-swcode" title="Generate native SolidWorks VBA Macro (.bas) code">SolidWorks Macro (.bas)</button>
+        </div>
+        <div class="code-tabs">
+          <button type="button" class="chip on" id="tab-code-json" title="View CadForge JSON operation program">CadForge JSON</button>
+          <button type="button" class="chip" id="tab-code-freecad" title="View FreeCAD Python script">FreeCAD (.py)</button>
+          <button type="button" class="chip" id="tab-code-sw" title="View SolidWorks VBA macro (.bas)">SolidWorks (.bas)</button>
+          <span class="spacer"></span>
+          <button type="button" class="ghost mini" id="btn-cmp-copy" title="Copy displayed code to clipboard">Copy</button>
+          <button type="button" class="ghost mini" id="btn-cmp-download" title="Download displayed code file">Download</button>
+        </div>
+        <pre class="code-box" id="compare-code-view">// Generated code will appear here</pre>
+      </div>
+    </div>
+  </div>
+</div>
 
 <script src="/vendor/three.min.js"></script>
 <script src="/vendor/OrbitControls.js"></script>

@@ -70,6 +70,15 @@ fn python_candidates() -> Vec<Vec<String>> {
             out.push(custom.split_whitespace().map(String::from).collect());
         }
     }
+    // Automatically detect a local virtual environment (.venv) if present
+    let local_venv = if cfg!(windows) {
+        std::path::PathBuf::from(".venv\\Scripts\\python.exe")
+    } else {
+        std::path::PathBuf::from(".venv/bin/python")
+    };
+    if local_venv.is_file() {
+        out.push(vec![local_venv.to_string_lossy().to_string()]);
+    }
     for c in ["python", "python3", "py"] {
         out.push(vec![c.to_string()]);
     }
@@ -124,23 +133,37 @@ fn probe_gpu() -> Gpu {
             "--format=csv,noheader",
         ],
     );
-    let Some(line) = text.and_then(|t| t.lines().next().map(String::from)) else {
+    let Some(text) = text else {
         return Gpu::default();
     };
-    let mut parts = line.split(',').map(|s| s.trim().to_string());
-    let name = parts.next().unwrap_or_default();
-    let vram = parts
-        .next()
-        .and_then(|s| s.split_whitespace().next().map(String::from))
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(0);
-    let driver = parts.next().unwrap_or_default();
-    Gpu {
-        present: !name.is_empty(),
-        name,
-        vram_mb: vram,
-        driver,
+    let mut gpus = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.split(',').map(|s| s.trim().to_string());
+        let name = parts.next().unwrap_or_default();
+        let vram = parts
+            .next()
+            .and_then(|s| s.split_whitespace().next().map(String::from))
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let driver = parts.next().unwrap_or_default();
+        if !name.is_empty() {
+            gpus.push(Gpu {
+                present: true,
+                name,
+                vram_mb: vram,
+                driver,
+            });
+        }
     }
+    if let Ok(vis) = std::env::var("CUDA_VISIBLE_DEVICES") {
+        if let Ok(idx) = vis.trim().parse::<usize>() {
+            if let Some(g) = gpus.get(idx) {
+                return g.clone();
+            }
+        }
+    }
+    // Select the GPU with the highest VRAM by default
+    gpus.into_iter().max_by_key(|g| g.vram_mb).unwrap_or_default()
 }
 
 /// Look at the machine and work out what is ready and what is not.

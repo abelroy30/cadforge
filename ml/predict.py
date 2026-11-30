@@ -86,12 +86,29 @@ def describe(program):
 
 def parse_program(text):
     """Pull the JSON object out of whatever the model wrapped it in."""
-    start = text.find("{")
-    end = text.rfind("}")
-    if start < 0 or end <= start:
+    # Strip markdown code blocks if present
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        first_newline = cleaned.find("\n")
+        if first_newline > 0:
+            cleaned = cleaned[first_newline + 1 :]
+        if cleaned.endswith("```"):
+            cleaned = cleaned[:-3].strip()
+
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start < 0:
         fail("the model did not return a JSON object: " + text.strip()[:400])
+    
+    # If cut off before closing brace, attempt to close open braces
+    candidate_json = cleaned[start : end + 1] if end > start else cleaned[start:]
+    if candidate_json.count("{") > candidate_json.count("}"):
+        candidate_json += "}" * (candidate_json.count("{") - candidate_json.count("}"))
+    if candidate_json.count("[") > candidate_json.count("]"):
+        candidate_json += "]" * (candidate_json.count("[") - candidate_json.count("]"))
+
     try:
-        program = json.loads(text[start : end + 1])
+        program = json.loads(candidate_json)
     except json.JSONDecodeError as exc:
         fail(f"the model's JSON did not parse ({exc})")
     if not program.get("ops"):
@@ -112,6 +129,21 @@ def main():
         __import__("pathlib").Path("data") / "runs" / "adapter"
     )
     model_id = os.environ.get("CADFORGE_MODEL", "Qwen/Qwen2-VL-2B-Instruct")
+    if not os.path.isdir(model_id):
+        # If CadForge passed an internal UUID (e.g. e5ea0e71-5dc1-440b-b8cc-1077d2e44e0d), map to local model
+        if len(model_id.split("-")) == 5 or "/" not in model_id:
+            model_id = "Qwen/Qwen2-VL-2B-Instruct"
+        for candidate in [
+            os.path.join("models", "qwen3-vl-4b"),
+            os.path.join("..", "models", "qwen3-vl-4b"),
+            r"D:\AI models\qwen3-vl-4b",
+        ]:
+            if os.path.isdir(candidate) and (
+                os.path.isfile(os.path.join(candidate, "model.safetensors")) or
+                os.path.isfile(os.path.join(candidate, "model-00001-of-00002.safetensors"))
+            ):
+                model_id = candidate
+                break
 
     try:
         import torch
@@ -123,29 +155,54 @@ def main():
     if not os.path.isfile(image_path):
         fail("the picture the studio staged is missing")
 
-    # The studio sends raw RGBA: the browser has already decoded the upload, so
-    # no image decoder has to travel with the server.
+    if torch.cuda.is_available():
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        if "CUDA_VISIBLE_DEVICES" not in os.environ and torch.cuda.device_count() > 1:
+            max_idx = max(range(torch.cuda.device_count()), key=lambda i: torch.cuda.get_device_properties(i).total_memory)
+            torch.cuda.set_device(max_idx)
+
+    # Decode image: support raw RGBA bytes as well as encoded files (PNG/JPEG/WebP)
     raw = open(image_path, "rb").read()
-    if len(raw) < width * height * 4:
-        fail("the staged picture is shorter than its stated size")
-    image = Image.frombytes("RGBA", (width, height), raw[: width * height * 4])
+    try:
+        image = Image.open(image_path).convert("RGBA")
+        width, height = image.size
+    except Exception:
+        if len(raw) >= width * height * 4:
+            image = Image.frombytes("RGBA", (width, height), raw[: width * height * 4])
+        else:
+            fail("the staged picture is shorter than its stated size")
+
+    from transformers import BitsAndBytesConfig
+    quant = BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_quant_type="nf4",
+        bnb_4bit_use_double_quant=True,
+        bnb_4bit_compute_dtype=torch.bfloat16,
+    ) if torch.cuda.is_available() else None
 
     if os.path.isdir(adapter):
         log(f"loading adapter {adapter}")
         from peft import PeftModel
 
         processor = AutoProcessor.from_pretrained(adapter)
-        base = AutoModelForImageTextToText.from_pretrained(
-            model_id, torch_dtype=torch.bfloat16, device_map="auto"
-        )
+        kwargs = {"device_map": "auto", "attn_implementation": "sdpa"}
+        if quant is not None:
+            kwargs["quantization_config"] = quant
+        else:
+            kwargs["torch_dtype"] = torch.bfloat16
+        base = AutoModelForImageTextToText.from_pretrained(model_id, **kwargs)
         model = PeftModel.from_pretrained(base, adapter)
         source = f"{adapter}"
     else:
         log(f"no adapter at {adapter}; using the base model")
         processor = AutoProcessor.from_pretrained(model_id)
-        model = AutoModelForImageTextToText.from_pretrained(
-            model_id, torch_dtype=torch.bfloat16, device_map="auto"
-        )
+        kwargs = {"device_map": "auto", "attn_implementation": "sdpa"}
+        if quant is not None:
+            kwargs["quantization_config"] = quant
+        else:
+            kwargs["torch_dtype"] = torch.bfloat16
+        model = AutoModelForImageTextToText.from_pretrained(model_id, **kwargs)
         source = model_id
     model.eval()
 
@@ -163,7 +220,7 @@ def main():
 
     log("generating...")
     with torch.no_grad():
-        out = model.generate(**inputs, max_new_tokens=256, do_sample=False)
+        out = model.generate(**inputs, max_new_tokens=768, do_sample=False)
     answer = processor.batch_decode(
         out[:, inputs["input_ids"].shape[1] :], skip_special_tokens=True
     )[0]

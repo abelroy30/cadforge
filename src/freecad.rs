@@ -19,14 +19,34 @@ pub fn command() -> Option<String> {
 }
 
 fn which(name: &str) -> Option<String> {
+    if cfg!(windows) {
+        for candidate in [
+            r"C:\Program Files\FreeCAD 1.1\bin\freecadcmd.exe",
+            r"C:\Program Files\FreeCAD 1.0\bin\freecadcmd.exe",
+            r"C:\Program Files\FreeCAD 0.21\bin\freecadcmd.exe",
+            r"C:\Program Files\FreeCAD 0.20\bin\freecadcmd.exe",
+        ] {
+            let p = Path::new(candidate);
+            if p.is_file() {
+                return Some(p.to_string_lossy().into_owned());
+            }
+        }
+    }
     let path = std::env::var("PATH").ok()?;
-    for dir in path.split(':') {
+    let sep = if cfg!(windows) { ';' } else { ':' };
+    for dir in path.split(sep) {
         if dir.is_empty() {
             continue;
         }
         let full = Path::new(dir).join(name);
         if full.is_file() {
             return Some(full.to_string_lossy().into_owned());
+        }
+        if cfg!(windows) {
+            let exe = Path::new(dir).join(format!("{name}.exe"));
+            if exe.is_file() {
+                return Some(exe.to_string_lossy().into_owned());
+            }
         }
     }
     None

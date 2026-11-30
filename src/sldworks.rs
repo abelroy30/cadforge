@@ -274,6 +274,9 @@ pub fn sniff_image(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
 /// file is an error, not a silent guess.
 pub fn inspect(bytes: &[u8], ext: &str) -> Result<Inspected, String> {
     let kind = DocKind::from_extension(ext);
+    if bytes.len() >= 8 && bytes[4..8] == [0x00, 0x00, 0x00, 0x04] {
+        return Err("SolidWorks 2015+ format (use tools/solidworks/ExportFeatureTree.bas in SolidWorks to export the feature tree as JSON)".into());
+    }
     let ole = OleFile::parse(bytes.to_vec())?;
 
     let mut streams: Vec<StreamInfo> = Vec::new();

@@ -205,7 +205,7 @@ class StubPolicy:
 
 
 def load_vlm(model_name, torch):
-    """Load the model with the class that actually matches it.
+    """Load the model with the class that actually matches it, optimized for high VRAM throughput.
 
     Qwen3-VL and Qwen2.5-VL are different architectures, so loading one with the
     other's class either fails outright or - far worse - builds a model that runs
@@ -214,6 +214,24 @@ def load_vlm(model_name, torch):
     was really loaded rather than what was hoped for.
     """
     import transformers
+
+    if torch.cuda.is_available():
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        if "CUDA_VISIBLE_DEVICES" not in os.environ and torch.cuda.device_count() > 1:
+            max_idx = max(range(torch.cuda.device_count()), key=lambda i: torch.cuda.get_device_properties(i).total_memory)
+            torch.cuda.set_device(max_idx)
+
+    use_4bit = os.environ.get("CADFORGE_4BIT", "1") != "0"
+    quant = None
+    if use_4bit and torch.cuda.is_available():
+        from transformers import BitsAndBytesConfig
+        quant = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=torch.bfloat16,
+        )
 
     attempts = []
     auto = getattr(transformers, "AutoModelForImageTextToText", None)
@@ -229,10 +247,18 @@ def load_vlm(model_name, torch):
     errors = []
     for name, cls in attempts:
         try:
-            model = cls.from_pretrained(
-                model_name, torch_dtype=torch.bfloat16, device_map="auto"
-            )
-            say(f"loaded {model.__class__.__name__} for {model_name}")
+            kwargs = {
+                "torch_dtype": torch.bfloat16,
+                "device_map": "auto",
+                "attn_implementation": "sdpa",
+            }
+            if quant is not None:
+                kwargs["quantization_config"] = quant
+            model = cls.from_pretrained(model_name, **kwargs)
+            if quant is not None:
+                from peft import prepare_model_for_kbit_training
+                model = prepare_model_for_kbit_training(model)
+            say(f"loaded {model.__class__.__name__} for {model_name} (SDPA + TF32 + {'4-bit NF4' if quant else 'bf16'})")
             return model
         except Exception as exc:  # noqa: BLE001 - reported with the class that failed
             errors.append(f"{name}: {exc}")
@@ -273,10 +299,23 @@ class VlmPolicy:
             task_type="CAUSAL_LM",
         )
         self.model = get_peft_model(model, lora)
+        if hasattr(self.model, "gradient_checkpointing_enable"):
+            self.model.gradient_checkpointing_enable()
         self.model.train()
-        self.optimiser = torch.optim.AdamW(
-            [p for p in self.model.parameters() if p.requires_grad], lr=lr
-        )
+        try:
+            import bitsandbytes as bnb
+            self.optimiser = bnb.optim.AdamW8bit(
+                [p for p in self.model.parameters() if p.requires_grad], lr=lr
+            )
+        except Exception:
+            try:
+                self.optimiser = torch.optim.AdamW(
+                    [p for p in self.model.parameters() if p.requires_grad], lr=lr, fused=True
+                )
+            except Exception:
+                self.optimiser = torch.optim.AdamW(
+                    [p for p in self.model.parameters() if p.requires_grad], lr=lr
+                )
 
     def _messages(self, pair, want, masked):
         text = (
@@ -417,7 +456,7 @@ def main():
     if not os.path.isfile(manifest_path):
         raise SystemExit(f"no manifest at {manifest_path}")
 
-    with open(manifest_path, encoding="utf-8") as handle:
+    with open(manifest_path, encoding="utf-8-sig") as handle:
         manifest = json.load(handle)
 
     pairs = [

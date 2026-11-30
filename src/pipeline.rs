@@ -258,7 +258,7 @@ async fn simulated_run(app: Arc<App>, run_id: String) {
             run.stage = "Done".into();
             run.progress = 1.0;
             run.finished_at = Some(now());
-            run.outputs.push(format!("checkpoints/{}.adapter", run.id));
+            run.outputs.push("adapter".into());
         }
     }
     log(&app, &run_id, "info", "checkpoint written, run complete");
@@ -330,11 +330,18 @@ async fn external_run(app: Arc<App>, run_id: String, cmd: String) {
     commit(&app, &run_id);
 
     // Windows has no `sh`; a trainer command has to go through cmd there.
-    let shell = if cfg!(windows) { "cmd" } else { "sh" };
-    let shell_flag = if cfg!(windows) { "/C" } else { "-c" };
-    let child = tokio::process::Command::new(shell)
-        .arg(shell_flag)
-        .arg(&cmd)
+    // cmd.exe /C does not follow standard C runtime quoting (CommandLineToArgvW).
+    // Using raw_arg avoids standard argument escaping that breaks cmd syntax with \"
+    let mut cmd_builder = if cfg!(windows) {
+        let mut c = tokio::process::Command::new("cmd");
+        c.raw_arg("/C").raw_arg(&cmd);
+        c
+    } else {
+        let mut c = tokio::process::Command::new("sh");
+        c.arg("-c").arg(&cmd);
+        c
+    };
+    let child = cmd_builder
         .env("CADFORGE_RUN", &payload)
         .env("CADFORGE_DATASET", &dataset_file)
         .env("CADFORGE_OUT", &out_dir)

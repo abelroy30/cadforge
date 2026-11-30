@@ -136,7 +136,11 @@ pub fn manifest(dir: &Path, db: &Db, dataset_id: &str) -> Result<serde_json::Val
         let base = base_name(&picture.name);
         let source = members
             .iter()
-            .find(|s| is_document(s) && base_name(&s.name) == base)
+            .filter(|s| is_document(s) && base_name(&s.name) == base)
+            .max_by_key(|s| match s.kind {
+                AssetKind::Step | AssetKind::History => 2,
+                _ => 1,
+            })
             .copied();
 
         let (steps, program, target, source_name, source_id) = match source {

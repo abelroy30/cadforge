@@ -18,6 +18,7 @@ mod solid;
 mod step;
 mod stl;
 mod swhist;
+mod swmacro;
 mod system;
 mod vec3;
 mod vision;
@@ -90,6 +91,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         asset_bus,
         work_bus,
     });
+
+    // Power-cut / restart auto-resume: any run that was still running or queued
+    // when the server stopped is automatically resumed from its latest checkpoint.
+    let interrupted_runs: Vec<String> = {
+        let mut db = app.db.lock().unwrap();
+        let mut ids = Vec::new();
+        for r in db.runs.iter_mut() {
+            if matches!(r.status, model::RunStatus::Running | model::RunStatus::Queued) {
+                r.log.push(model::LogLine {
+                    at: model::now(),
+                    level: "info".into(),
+                    message: "power-cut / restart recovery: resuming run from latest checkpoint".into(),
+                });
+                ids.push(r.id.clone());
+            }
+        }
+        if !ids.is_empty() {
+            let _ = db.save(&app.root);
+        }
+        ids
+    };
+    for run_id in interrupted_runs {
+        tracing::info!("auto-resuming interrupted training run {run_id}");
+        tokio::spawn(pipeline::execute(app.clone(), run_id));
+    }
 
     let static_dir = opts.static_dir;
     if !static_dir.is_dir() {

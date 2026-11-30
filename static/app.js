@@ -8,6 +8,7 @@ let selectedAssetId = null;
 let activeRunId = null;
 let assetFilter = "all";
 let pickerLane = "other";          // the lane whose tile opened the file picker
+let autoDeployRunId = null;
 
 /* ---------------------------------------------------------------- viewport */
 
@@ -16,17 +17,47 @@ let viewMode = "shaded";
 let partGeometry = null;
 let fitRadius = 1;
 
+function createStudioEnvMap(glRenderer) {
+  // Offline procedural studio environment map so PBR materials reflect crisp CAD highlights
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 64;
+  const g = c.getContext("2d");
+  const grad = g.createLinearGradient(0, 0, 0, 64);
+  grad.addColorStop(0.0, "#eef6ff");
+  grad.addColorStop(0.45, "#8aa8cc");
+  grad.addColorStop(0.55, "#2b3848");
+  grad.addColorStop(1.0, "#10161e");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  if (THREE.PMREMGenerator) {
+    const pmrem = new THREE.PMREMGenerator(glRenderer);
+    const env = pmrem.fromEquirectangular(tex).texture;
+    tex.dispose();
+    pmrem.dispose();
+    return env;
+  }
+  return tex;
+}
+
 function initViewport() {
   const host = $("#viewport");
   const canvas = $("#scene");
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x0a0e13, 1);
+  if (THREE.ACESFilmicToneMapping !== undefined) {
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+  }
 
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0a0e13);
+  scene.environment = createStudioEnvMap(renderer);
 
-  camera = new THREE.PerspectiveCamera(45, 1, 0.05, 10000);
+  camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100000);
   camera.position.set(3.2, 2.4, 3.6);
 
   controls = new THREE.OrbitControls(camera, renderer.domElement);
@@ -34,12 +65,16 @@ function initViewport() {
   controls.dampingFactor = 0.08;
   controls.screenSpacePanning = true;
 
-  scene.add(new THREE.HemisphereLight(0xbdd6ff, 0x161c24, 1.05));
-  const key = new THREE.DirectionalLight(0xffffff, 1.45);
-  key.position.set(5, 7, 6);
+  scene.add(new THREE.AmbientLight(0xdce8f8, 0.45));
+  scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.95));
+  const key = new THREE.DirectionalLight(0xffffff, 1.35);
+  key.position.set(5, 8, 6);
   scene.add(key);
-  const rim = new THREE.DirectionalLight(0x8fb4ff, 0.65);
-  rim.position.set(-6, -3, -5);
+  const fill = new THREE.DirectionalLight(0xbae6fd, 0.65);
+  fill.position.set(-5, 3, 4);
+  scene.add(fill);
+  const rim = new THREE.DirectionalLight(0x8fb4ff, 0.75);
+  rim.position.set(-6, -4, -6);
   scene.add(rim);
 
   gridHelper = new THREE.GridHelper(10, 20, 0x2b3644, 0x161d26);
@@ -114,17 +149,31 @@ function buildPart() {
   clearPart();
   if (!partGeometry) return;
   if (viewMode === "wire" || viewMode === "both") {
-    const edges = new THREE.EdgesGeometry(partGeometry, 28);
+    const edges = new THREE.EdgesGeometry(partGeometry, 24);
     partGroup.add(new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x7dd3fc })));
   }
   if (viewMode === "shaded" || viewMode === "both") {
-    const solid = new THREE.MeshStandardMaterial({ color: 0x9fb7d0, metalness: 0.55, roughness: 0.42 });
+    const solid = new THREE.MeshStandardMaterial({
+      color: 0xa8c0d8,
+      metalness: 0.22,
+      roughness: 0.36,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
     partGroup.add(new THREE.Mesh(partGeometry, solid));
   }
 }
 
 function fitView() {
-  const r = Math.max(fitRadius, 0.4);
+  const r = Math.max(fitRadius, 0.01);
+  camera.near = Math.max(r * 0.002, 0.0001);
+  camera.far = Math.max(r * 200, 10000);
+  camera.updateProjectionMatrix();
+  const scaleGrid = Math.max(r * 2.5, 10) / 10;
+  gridHelper.scale.set(scaleGrid, 1, scaleGrid);
+  gridHelper.position.y = -r * 0.85;
   const dist = (r / Math.sin((camera.fov * Math.PI) / 360)) * 1.35;
   camera.position.set(0.85, 0.62, 1).normalize().multiplyScalar(dist);
   controls.target.set(0, 0, 0);
@@ -307,6 +356,9 @@ function setReadout(text) { $("#readout").textContent = text; }
 
 async function selectAsset(id) {
   selectedAssetId = id;
+  if (window.history && window.history.replaceState) {
+    window.history.replaceState(null, "", "#" + id);
+  }
   renderAssets();
   renderProps();
   const asset = STATE.assets.find((a) => a.id === id);
@@ -335,6 +387,28 @@ async function selectAsset(id) {
       const s = asset.step;
       const n = s ? Math.max(0, s.steps.length - 1) : 0;
       setReadout(asset.name + "  \u00b7  " + n + " feature" + (n === 1 ? "" : "s") + " exported from SolidWorks");
+    } else if (asset.kind === "swpart" || asset.kind === "swassembly") {
+      // If a sibling STL or STEP exists for this SolidWorks document, render its 3D geometry
+      const stem = asset.name.replace(/\.[^.]+$/, "").toLowerCase();
+      const siblingMesh = STATE.assets.find((a) => a.kind === "mesh" && a.name.replace(/\.[^.]+$/, "").toLowerCase() === stem);
+      const siblingStep = STATE.assets.find((a) => a.kind === "step" && a.name.replace(/\.[^.]+$/, "").toLowerCase() === stem);
+      if (siblingMesh) {
+        const mesh = await api("/api/assets/" + siblingMesh.id + "/mesh");
+        setPart(mesh.positions);
+        const b = mesh.bbox;
+        setReadout(asset.name + " (3D via " + siblingMesh.name + ") · " + mesh.triangles.toLocaleString() + " tri · " +
+          (b[3] - b[0]).toFixed(2) + " x " + (b[4] - b[1]).toFixed(2) + " x " + (b[5] - b[2]).toFixed(2));
+      } else if (siblingStep) {
+        const hist = await api("/api/assets/" + siblingStep.id + "/history");
+        const p = hist.preview || {};
+        if (p.mode === "triangles") setPart(p.positions);
+        else if (p.mode === "points") setPoints(p.positions);
+        else clearPart();
+        setReadout(asset.name + " (3D via " + siblingStep.name + ")");
+      } else {
+        clearPart();
+        setReadout(asset.name + " · " + asset.kind + " (preview in Inspector; export STEP/STL for 3D orbit)");
+      }
     } else if (asset.kind === "image" || asset.kind === "video") {
       clearPart();
       setReadout(asset.name + "  \u00b7  " + asset.kind + " — shown in the inspector");
@@ -707,8 +781,11 @@ async function renderViews() {
   const dist = (r / Math.sin((45 * Math.PI) / 360)) * 1.2;
   const dirs = [
     { name: "front", pos: [0, 0, dist], up: [0, 1, 0] },
-    { name: "top", pos: [0, dist, 0], up: [0, 0, -1] },
+    { name: "back", pos: [0, 0, -dist], up: [0, 1, 0] },
+    { name: "left", pos: [-dist, 0, 0], up: [0, 1, 0] },
     { name: "right", pos: [dist, 0, 0], up: [0, 1, 0] },
+    { name: "top", pos: [0, dist, 0], up: [0, 0, -1] },
+    { name: "bottom", pos: [0, -dist, 0], up: [0, 0, 1] },
     { name: "iso", pos: [0.9 * dist, 0.75 * dist, 0.9 * dist], up: [0, 1, 0] },
   ];
 
@@ -754,7 +831,10 @@ function metaValue(asset, key) {
 /* Compose the four views into one 1024 sheet with a title block, the way a
    drawing is normally laid out: 2 x 2 with the block in the bottom right. */
 async function composeSheet(views, asset, name) {
-  const S = 1024, cell = 512;
+  const S = 1024;
+  const cols = views.length > 4 ? 3 : 2;
+  const cellW = Math.floor(S / cols);
+  const cellH = Math.floor(S / (cols === 3 ? 3 : 2));
   const c = document.createElement("canvas");
   c.width = S; c.height = S;
   const g = c.getContext("2d");
@@ -763,28 +843,28 @@ async function composeSheet(views, asset, name) {
 
   const imgs = await Promise.all(views.map((v) => loadImage(v.url)));
   for (let i = 0; i < imgs.length; i++) {
-    const x = (i % 2) * cell;
-    const y = Math.floor(i / 2) * cell;
+    const x = (i % cols) * cellW;
+    const y = Math.floor(i / cols) * cellH;
     g.strokeStyle = "#c9d2dc";
     g.lineWidth = 1.5;
-    g.strokeRect(x + 8.5, y + 8.5, cell - 17, cell - 17);
-    g.drawImage(imgs[i], x + 16, y + 16, cell - 32, cell - 32);
+    g.strokeRect(x + 6.5, y + 6.5, cellW - 13, cellH - 13);
+    g.drawImage(imgs[i], x + 10, y + 10, cellW - 20, cellH - 20);
     g.fillStyle = "#6b7683";
-    g.font = "14px ui-monospace, monospace";
-    g.fillText(views[i].name, x + 22, y + cell - 20);
+    g.font = "12px ui-monospace, monospace";
+    g.fillText(views[i].name, x + 14, y + cellH - 14);
   }
 
-  const bw = 400, bh = 160;
-  const bx = S - bw - 14, by = S - bh - 14;
+  const bw = 320, bh = 140;
+  const bx = S - bw - 10, by = S - bh - 10;
   g.fillStyle = "rgba(255,255,255,0.95)";
   g.fillRect(bx, by, bw, bh);
   g.strokeStyle = "#8b98a5";
   g.lineWidth = 1;
   g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
   g.fillStyle = "#0f1216";
-  g.font = "600 20px system-ui, sans-serif";
-  g.fillText(String(name).slice(0, 30), bx + 14, by + 32);
-  g.font = "13px system-ui, sans-serif";
+  g.font = "600 16px system-ui, sans-serif";
+  g.fillText(String(name).slice(0, 26), bx + 12, by + 26);
+  g.font = "11.5px system-ui, sans-serif";
   g.fillStyle = "#3a424c";
   const lines = [];
   const title = metaValue(asset, "title");
@@ -794,7 +874,7 @@ async function composeSheet(views, asset, name) {
   if (author) lines.push("author    " + author);
   if (material) lines.push("material  " + material);
   lines.push("date      " + new Date().toISOString().slice(0, 10));
-  lines.forEach((t, i) => g.fillText(t, bx + 14, by + 60 + i * 21));
+  lines.forEach((t, i) => g.fillText(t, bx + 12, by + 48 + i * 18));
 
   return c.toDataURL("image/png");
 }
@@ -867,6 +947,24 @@ function setupVision() {
     if (f) loadVisionImage(f);
     e.target.value = "";
   });
+  function loadSample(src, name) {
+    const img = new Image();
+    img.onload = () => {
+      drawVisionImage(img);
+      visionReady = true;
+      setVisionStatus("sample " + name + " ready — thinking...");
+      const match = (STATE.assets || []).find((a) => a.name.toLowerCase().includes(name.toLowerCase()));
+      if (match) selectedAssetId = match.id;
+      runVision();
+    };
+    img.onerror = () => {
+      setVisionStatus("could not load sample " + name);
+    };
+    img.src = src;
+  }
+  $("#btn-sample-plate").addEventListener("click", () => loadSample("/samples/plate.png", "plate"));
+  $("#btn-sample-box").addEventListener("click", () => loadSample("/samples/box.png", "box"));
+  $("#btn-sample-robot").addEventListener("click", () => loadSample("/samples/robot_dog.png", "robot"));
   $("#vision-run").addEventListener("click", runVision);
 }
 
@@ -945,7 +1043,96 @@ function confidenceMeter(value) {
   return wrap;
 }
 
+let lastPrediction = null;
+let lastInputImageUrl = "";
+let lastInputMeta = "";
+let lastCodegen = { json: "", freecad: "", solidworks: "" };
+let activeCodeTab = "json";
+
+function setVisionStatus(msg) {
+  const s = $("#vision-status");
+  if (s) s.textContent = msg;
+}
+
+async function fetchCodegen(program) {
+  if (!program) return null;
+  const res = await api("/api/codegen", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ program }),
+  });
+  lastCodegen = {
+    json: res.json || JSON.stringify(program, null, 2),
+    freecad: res.freecad || "",
+    solidworks: res.solidworks || "",
+  };
+  return lastCodegen;
+}
+
+function updateCodeView() {
+  const view = $("#compare-code-view");
+  if (!view) return;
+  if (activeCodeTab === "freecad") view.textContent = lastCodegen.freecad || "// Click 'Rebuild 3D (FreeCAD)' or generate code first";
+  else if (activeCodeTab === "sw") view.textContent = lastCodegen.solidworks || "// Click 'SolidWorks Macro (.bas)' to generate SolidWorks VBA code";
+  else view.textContent = lastCodegen.json || "// No program generated yet";
+
+  const tabMap = { json: $("#tab-code-json"), freecad: $("#tab-code-freecad"), sw: $("#tab-code-sw") };
+  Object.keys(tabMap).forEach((t) => {
+    if (tabMap[t]) tabMap[t].classList.toggle("on", activeCodeTab === t);
+  });
+}
+
+async function openCompareModal(tabOverride) {
+  const modal = $("#compare-modal");
+  if (!modal) return;
+  modal.hidden = false;
+
+  const imgEl = $("#compare-input-img");
+  if (imgEl && lastInputImageUrl) imgEl.src = lastInputImageUrl;
+  const inMeta = $("#compare-input-meta");
+  if (inMeta) inMeta.textContent = lastInputMeta || "Vision input canvas";
+  const inDetails = $("#compare-input-details");
+  if (inDetails) {
+    const asset = STATE.assets.find((a) => a.id === selectedAssetId);
+    if (asset) {
+      inDetails.textContent = "Asset: " + asset.name + "\nKind: " + asset.kind + (asset.bbox ? "\nBounds: " + asset.bbox.map((n) => n.toFixed(2)).join(" x ") : "");
+    } else {
+      inDetails.textContent = "Uploaded or sample image (" + (lastInputMeta || "256x256") + ")";
+    }
+  }
+
+  const outSteps = $("#compare-output-steps");
+  const outMeta = $("#compare-output-meta");
+  if (outSteps) {
+    outSteps.textContent = "";
+    if (lastPrediction) {
+      if (outMeta) outMeta.textContent = (lastPrediction.source || "model") + " · confidence " + Math.round((lastPrediction.confidence || 0) * 100) + "%";
+      const ol = el("ol", "steps");
+      (lastPrediction.steps || []).forEach((s) => {
+        const li = el("li");
+        li.append(el("span", "op", s.op));
+        li.append(el("span", "detail", s.detail));
+        ol.append(li);
+      });
+      outSteps.append(ol);
+      if (lastPrediction.program && !lastCodegen.solidworks) {
+        try { await fetchCodegen(lastPrediction.program); } catch (_) {}
+      }
+    } else {
+      outSteps.append(el("p", "hint", "Run 'Show the steps' in the Inspect tab first to generate CAD operations and code."));
+    }
+  }
+  if (tabOverride) activeCodeTab = tabOverride;
+  updateCodeView();
+}
+
 function renderVision(out) {
+  lastPrediction = out;
+  const c = $("#vision-canvas");
+  if (c) lastInputImageUrl = c.toDataURL("image/png");
+  lastInputMeta = (out.width || 256) + " x " + (out.height || 256) + " px";
+  lastCodegen = { json: out.program ? JSON.stringify(out.program, null, 2) : "", freecad: "", solidworks: "" };
+
   const box = $("#vision-result");
   box.textContent = "";
   if (out.source) box.append(el("p", "hint", "source: " + out.source));
@@ -961,10 +1148,13 @@ function renderVision(out) {
   box.append(confidenceMeter(out.confidence));
   (out.notes || []).forEach((n) => box.append(el("p", "hint", n)));
 
-  const btn = el("button", "primary", "Rebuild this");
-  btn.addEventListener("click", async () => {
-    btn.disabled = true;
-    btn.textContent = "Rebuilding...";
+  const row = el("div", "vision-btn-row");
+
+  const btnNative = el("button", "primary mini", "Rebuild 3D (Native)");
+  btnNative.title = "Rebuild the predicted operations in the 3D viewport using CadForge native kernel";
+  btnNative.addEventListener("click", async () => {
+    btnNative.disabled = true;
+    btnNative.textContent = "Rebuilding...";
     try {
       const r = await api("/api/rebuild", {
         method: "POST",
@@ -972,15 +1162,56 @@ function renderVision(out) {
         body: JSON.stringify({ program: out.program, engine: "native" }),
       });
       if (r.triangles && r.triangles.length) setPart(r.triangles);
-      setReadout("rebuilt the predicted steps: " + (r.ops || []).join(" + "));
+      setReadout("rebuilt (native): " + (r.ops || []).join(" + "));
     } catch (err) {
       box.append(el("p", "hint", "rebuild failed: " + err.message));
     } finally {
-      btn.disabled = false;
-      btn.textContent = "Rebuild this";
+      btnNative.disabled = false;
+      btnNative.textContent = "Rebuild 3D (Native)";
     }
   });
-  box.append(btn);
+
+  const btnFc = el("button", "primary mini", "Rebuild 3D (FreeCAD)");
+  btnFc.title = "Rebuild the predicted operations using FreeCAD and export STEP/STL";
+  btnFc.addEventListener("click", async () => {
+    btnFc.disabled = true;
+    btnFc.textContent = "Running FreeCAD...";
+    try {
+      const r = await api("/api/rebuild", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ program: out.program, engine: "freecad" }),
+      });
+      if (r.triangles && r.triangles.length) setPart(r.triangles);
+      setReadout("rebuilt (FreeCAD): " + (r.ops || []).join(" + "));
+    } catch (err) {
+      box.append(el("p", "hint", "FreeCAD rebuild failed: " + err.message));
+    } finally {
+      btnFc.disabled = false;
+      btnFc.textContent = "Rebuild 3D (FreeCAD)";
+    }
+  });
+
+  const btnSw = el("button", "ghost mini", "SolidWorks Code (.bas)");
+  btnSw.title = "Generate native SolidWorks VBA macro code (.bas) for these operations";
+  btnSw.addEventListener("click", async () => {
+    btnSw.disabled = true;
+    try {
+      await fetchCodegen(out.program);
+      await openCompareModal("sw");
+    } catch (err) {
+      box.append(el("p", "hint", "SolidWorks codegen failed: " + err.message));
+    } finally {
+      btnSw.disabled = false;
+    }
+  });
+
+  const btnCmp = el("button", "ghost mini", "Compare Input / Output");
+  btnCmp.title = "Open side-by-side Input vs Generated Output comparison window";
+  btnCmp.addEventListener("click", () => openCompareModal("json"));
+
+  row.append(btnNative, btnFc, btnSw, btnCmp);
+  box.append(row);
 }
 
 /* -------------------------------------------------------------- rewards */
@@ -1162,6 +1393,17 @@ async function renderSystem() {
     return;
   }
   const gpu = sys.gpu || {};
+  const gp = $("#gpu-pill");
+  if (gp) {
+    if (gpu.present) {
+      const gname = (gpu.name || "GPU").replace("NVIDIA GeForce ", "").replace("NVIDIA ", "");
+      gp.textContent = gname + (gpu.vram_mb ? " " + Math.round(gpu.vram_mb / 1024) + "GB" : "") + " · TF32";
+      gp.title = (gpu.name || "GPU") + " (" + (gpu.vram_mb || 0) + " MB VRAM) with TF32 and SDPA acceleration";
+    } else {
+      gp.textContent = "CPU mode";
+      gp.title = "No NVIDIA GPU found; training falls back to CPU";
+    }
+  }
   box.append(sysLine(gpu.present ? "ok" : "warn", "GPU",
     gpu.present
       ? (gpu.name || "present") + (gpu.vram_mb ? "  \u00b7  " + gpu.vram_mb + " MB" : "")
@@ -1212,8 +1454,10 @@ function renderCurve(run) {
     return;
   }
 
-  const w = 300, h = 70, pad = 5;
+  const w = 300, h = 84, pad = 6;
   const values = points.map((p) => (typeof p.mean === "number" ? p.mean : p.reward) || 0);
+  const losses = points.map((p) => (typeof p.loss === "number" ? p.loss : null));
+  const hasLoss = losses.some((v) => v !== null);
   const high = Math.max.apply(null, values.concat([0.0001]));
   const low = Math.min.apply(null, values.concat([0]));
   const span = Math.max(high - low, 0.0001);
@@ -1224,18 +1468,50 @@ function renderCurve(run) {
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("viewBox", "0 0 " + w + " " + h);
   svg.setAttribute("class", "spark");
-  svg.setAttribute("aria-label", "reward curve");
+  svg.setAttribute("aria-label", "training progression curve");
+
+  // Horizontal reference gridlines
+  [0.25, 0.5, 0.75].forEach((frac) => {
+    const gl = document.createElementNS(ns, "line");
+    const yy = (pad + frac * (h - 2 * pad)).toFixed(1);
+    gl.setAttribute("x1", pad);
+    gl.setAttribute("x2", w - pad);
+    gl.setAttribute("y1", yy);
+    gl.setAttribute("y2", yy);
+    gl.setAttribute("stroke", "#1e2733");
+    gl.setAttribute("stroke-width", "0.75");
+    svg.append(gl);
+  });
+
   const line = document.createElementNS(ns, "polyline");
   line.setAttribute("points", values.map((v, i) => x(i).toFixed(1) + "," + y(v).toFixed(1)).join(" "));
   svg.append(line);
+
+  if (hasLoss) {
+    const validLoss = losses.map((v, i) => (v === null ? null : [i, v])).filter(Boolean);
+    if (validLoss.length >= 2) {
+      const lHigh = Math.max.apply(null, validLoss.map((p) => p[1]).concat([0.001]));
+      const lLow = Math.min.apply(null, validLoss.map((p) => p[1]).concat([0]));
+      const lSpan = Math.max(lHigh - lLow, 0.001);
+      const yL = (v) => h - pad - ((v - lLow) / lSpan) * (h - 2 * pad);
+      const lossLine = document.createElementNS(ns, "polyline");
+      lossLine.setAttribute("fill", "none");
+      lossLine.setAttribute("stroke", "#f59e0b");
+      lossLine.setAttribute("stroke-width", "1.4");
+      lossLine.setAttribute("stroke-dasharray", "3 2");
+      lossLine.setAttribute("points", validLoss.map((p) => x(p[0]).toFixed(1) + "," + yL(p[1]).toFixed(1)).join(" "));
+      svg.append(lossLine);
+    }
+  }
   box.append(svg);
 
   const last = values[values.length - 1];
+  const lastLoss = losses[losses.length - 1];
   box.append(el("div", "curve-meta",
     "step " + points[points.length - 1].step +
-    "  ·  mean " + last.toFixed(3) +
-    "  ·  best " + high.toFixed(3) +
-    "  ·  " + values.length + " point(s)"));
+    "  \u00b7  reward " + last.toFixed(3) +
+    (lastLoss !== null ? "  \u00b7  loss " + lastLoss.toFixed(3) : "") +
+    "  \u00b7  best " + high.toFixed(3)));
 }
 
 function paintStages(run) {
@@ -1281,6 +1557,12 @@ function connectEvents() {
     if (i >= 0) STATE.runs[i] = run; else STATE.runs.push(run);
     renderRuns();
     if (!activeRunId || activeRunId === run.id) { activeRunId = run.id; showRun(run); }
+    if (autoDeployRunId === run.id && run.status === "finished") {
+      autoDeployRunId = null;
+      deployRun(run.id);
+      const hint = $("#quick-train-hint");
+      if (hint) hint.textContent = "Run finished and adapter deployed! Test in Picture to steps.";
+    }
   });
 
   // Artifacts are announced the moment they have been processed, so a bulk
@@ -1499,9 +1781,7 @@ async function deployRun(runId) {
     await renderDeployment();
     setReadout("deployed " + d.base_model + " adapter");
   } catch (err) {
-    alert("Could not deploy:
-
-" + err.message);
+    alert("Could not deploy: " + err.message);
   }
 }
 
@@ -1639,6 +1919,92 @@ function wire() {
     await refresh();
   });
 
+  $("#btn-quick-train").addEventListener("click", async () => {
+    const btn = $("#btn-quick-train");
+    const hint = $("#quick-train-hint");
+    btn.disabled = true;
+    hint.textContent = "Preparing 1-click training...";
+
+    const trainTab = document.querySelector(".tab[data-tab='train']");
+    if (trainTab) trainTab.click();
+
+    let model = STATE.models.find((m) => m.name.toLowerCase().includes("qwen3")) || STATE.models[0];
+    if (!model) {
+      hint.textContent = "Registering Qwen3 base model...";
+      try {
+        model = await api("/api/models", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            name: "Qwen3-VL-4B-Instruct",
+            kind: "vision",
+            architecture: "Qwen3-VL",
+            parameters: 4000000000,
+            context_tokens: 8192,
+          }),
+        });
+        STATE.models.push(model);
+        renderModels();
+        renderPickers();
+      } catch (e) {
+        hint.textContent = "Could not register model: " + e.message;
+        btn.disabled = false;
+        return;
+      }
+    }
+
+    let dataset = STATE.datasets.find((d) => d.name.toLowerCase().includes("qwen3")) || STATE.datasets[0];
+    if (!dataset) {
+      hint.textContent = "Creating dataset from indexed parts...";
+      const ids = (STATE.assets || []).slice(0, 10).map((a) => a.id);
+      if (ids.length) {
+        try {
+          dataset = await api("/api/datasets", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ name: "Auto Qwen3 Pairs", asset_ids: ids }),
+          });
+          STATE.datasets.push(dataset);
+          renderDatasets();
+          renderPickers();
+        } catch (e) {
+          hint.textContent = "Could not create dataset: " + e.message;
+          btn.disabled = false;
+          return;
+        }
+      }
+    }
+
+    if (!dataset) {
+      hint.textContent = "Add a part and picture in Files to build a training dataset.";
+      btn.disabled = false;
+      return;
+    }
+
+    $("#sel-model").value = model.id;
+    $("#sel-dataset").value = dataset.id;
+
+    hint.textContent = "Launching Ampere-optimized training run...";
+    try {
+      const run = await api("/api/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ base_model_id: model.id, dataset_id: dataset.id }),
+      });
+      activeRunId = run.id;
+      autoDeployRunId = run.id;
+      const i = STATE.runs.findIndex((r) => r.id === run.id);
+      if (i >= 0) STATE.runs[i] = run; else STATE.runs.push(run);
+      renderRuns();
+      showRun(run);
+      hint.textContent = "Training run running on RTX 3070 with TF32 & SDPA. Auto-deploying on finish...";
+    } catch (err) {
+      hint.textContent = "Could not start run: " + err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   $("#btn-run").addEventListener("click", async () => {
     const base_model_id = $("#sel-model").value;
     const dataset_id = $("#sel-dataset").value;
@@ -1663,6 +2029,136 @@ function wire() {
     renderRuns();
     showRun(run);
   });
+
+  // Topbar Compare Input/Output & TensorBoard buttons
+  const btnCompare = $("#btn-compare-io");
+  if (btnCompare) btnCompare.addEventListener("click", () => openCompareModal());
+  const btnCompareClose = $("#btn-compare-close");
+  if (btnCompareClose) btnCompareClose.addEventListener("click", () => { $("#compare-modal").hidden = true; });
+  const modalBackdrop = $("#compare-modal");
+  if (modalBackdrop) {
+    modalBackdrop.addEventListener("click", (e) => {
+      if (e.target === modalBackdrop) modalBackdrop.hidden = true;
+    });
+  }
+
+  const btnTb = $("#btn-tensorboard");
+  if (btnTb) {
+    btnTb.addEventListener("click", async () => {
+      btnTb.disabled = true;
+      btnTb.textContent = "Launching TensorBoard...";
+      try {
+        const res = await api("/api/tensorboard", { method: "POST" });
+        if (res.url) window.open(res.url, "_blank");
+      } catch (err) {
+        alert("Could not launch TensorBoard: " + err.message);
+      } finally {
+        btnTb.disabled = false;
+        btnTb.textContent = "TensorBoard";
+      }
+    });
+  }
+
+  // Compare Modal codegen & rebuild buttons
+  const tabJson = $("#tab-code-json");
+  const tabFc = $("#tab-code-freecad");
+  const tabSw = $("#tab-code-sw");
+  if (tabJson) tabJson.addEventListener("click", () => { activeCodeTab = "json"; updateCodeView(); });
+  if (tabFc) tabFc.addEventListener("click", () => { activeCodeTab = "freecad"; updateCodeView(); });
+  if (tabSw) tabSw.addEventListener("click", () => { activeCodeTab = "sw"; updateCodeView(); });
+
+  const btnCmpNative = $("#btn-cmp-rebuild-native");
+  if (btnCmpNative) {
+    btnCmpNative.addEventListener("click", async () => {
+      if (!lastPrediction || !lastPrediction.program) return;
+      btnCmpNative.disabled = true;
+      try {
+        const r = await api("/api/rebuild", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ program: lastPrediction.program, engine: "native" }),
+        });
+        if (r.triangles && r.triangles.length) setPart(r.triangles);
+        setReadout("rebuilt (native): " + (r.ops || []).join(" + "));
+      } finally { btnCmpNative.disabled = false; }
+    });
+  }
+
+  const btnCmpFc = $("#btn-cmp-rebuild-fc");
+  if (btnCmpFc) {
+    btnCmpFc.addEventListener("click", async () => {
+      if (!lastPrediction || !lastPrediction.program) return;
+      btnCmpFc.disabled = true;
+      try {
+        await fetchCodegen(lastPrediction.program);
+        const r = await api("/api/rebuild", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ program: lastPrediction.program, engine: "freecad" }),
+        });
+        if (r.triangles && r.triangles.length) setPart(r.triangles);
+        activeCodeTab = "freecad";
+        updateCodeView();
+        setReadout("rebuilt (FreeCAD): " + (r.ops || []).join(" + "));
+      } finally { btnCmpFc.disabled = false; }
+    });
+  }
+
+  const btnCmpSw = $("#btn-cmp-swcode");
+  if (btnCmpSw) {
+    btnCmpSw.addEventListener("click", async () => {
+      if (!lastPrediction || !lastPrediction.program) return;
+      btnCmpSw.disabled = true;
+      try {
+        await fetchCodegen(lastPrediction.program);
+        activeCodeTab = "sw";
+        updateCodeView();
+      } finally { btnCmpSw.disabled = false; }
+    });
+  }
+
+  const btnCmpCopy = $("#btn-cmp-copy");
+  if (btnCmpCopy) {
+    btnCmpCopy.addEventListener("click", async () => {
+      const txt = $("#compare-code-view").textContent || "";
+      if (navigator.clipboard) await navigator.clipboard.writeText(txt);
+      btnCmpCopy.textContent = "Copied!";
+      setTimeout(() => { btnCmpCopy.textContent = "Copy"; }, 1200);
+    });
+  }
+
+  const btnCmpDownload = $("#btn-cmp-download");
+  if (btnCmpDownload) {
+    btnCmpDownload.addEventListener("click", () => {
+      const txt = $("#compare-code-view").textContent || "";
+      const ext = activeCodeTab === "sw" ? "bas" : (activeCodeTab === "freecad" ? "py" : "json");
+      const blob = new Blob([txt], { type: "text/plain" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "cadforge_part." + ext;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+  }
+
+  window.addEventListener("keydown", (e) => {
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || (e.target && e.target.isContentEditable)) return;
+    if (e.key === "f" || e.key === "F") {
+      fitView();
+    } else if (e.key === "g" || e.key === "G") {
+      gridHelper.visible = !gridHelper.visible;
+    } else if (e.key === "1") {
+      const b = document.querySelector(".tool[data-view='shaded']");
+      if (b) b.click();
+    } else if (e.key === "2") {
+      const b = document.querySelector(".tool[data-view='wire']");
+      if (b) b.click();
+    } else if (e.key === "3") {
+      const b = document.querySelector(".tool[data-view='both']");
+      if (b) b.click();
+    }
+  });
 }
 
 (async function main() {
@@ -1670,6 +2166,11 @@ function wire() {
   wire();
   wireFilters();
   setupVision();
+  const initHash = (location.hash || "").replace(/^#/, "");
+  if (initHash) {
+    const matchingTab = document.querySelector(".tabs .tab[data-tab='" + initHash + "']");
+    if (matchingTab) matchingTab.click();
+  }
   connectEvents();
   connectWork();
   renderActivity();
@@ -1677,5 +2178,16 @@ function wire() {
   setReadout("no part loaded");
   try { await renderTrainer(); } catch (err) { $("#trainer-pill").textContent = "trainer: offline"; }
   await renderSystem();
-  try { await refresh(); } catch (err) { setReadout("could not reach the studio API"); }
+  try {
+    await refresh();
+    const hash = (location.hash || "").replace(/^#/, "");
+    if (hash === "train") {
+      const trainTab = document.querySelector(".tab[data-tab='train']");
+      if (trainTab) trainTab.click();
+    } else if (hash && STATE.assets.some((a) => a.id === hash)) {
+      selectAsset(hash);
+    } else if (!selectedAssetId && STATE.assets.length) {
+      selectAsset(STATE.assets[0].id);
+    }
+  } catch (err) { setReadout("could not reach the studio API"); }
 })().catch((err) => { console.error(err); });

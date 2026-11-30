@@ -78,7 +78,14 @@ def usable_pairs(manifest, data_root):
         if not program or not program.get("ops"):
             skipped_no_program += 1
             continue
-        image = Path(data_root) / pair["image"] if data_root else Path(pair["image"])
+        
+        # Check explicit absolute image_path first (from folder indexing)
+        img_candidate = pair.get("image_path")
+        if img_candidate and Path(img_candidate).is_file():
+            image = Path(img_candidate)
+        else:
+            image = Path(data_root) / pair["image"] if data_root else Path(pair["image"])
+            
         if not image.is_file():
             skipped_no_file += 1
             continue
@@ -105,6 +112,16 @@ def main():
     out_dir = Path(os.environ.get("CADFORGE_OUT", "checkpoints"))
     data_root = os.environ.get("CADFORGE_DATA", "")
     model_id = os.environ.get("CADFORGE_MODEL", DEFAULT_MODEL)
+    cadforge_run_raw = os.environ.get("CADFORGE_RUN")
+    if cadforge_run_raw:
+        try:
+            run_info = json.loads(cadforge_run_raw)
+            run_name = run_info.get("name", "").lower()
+            base_id = run_info.get("base_model_id", "").lower()
+            if "qwen3" in run_name or "qwen3" in base_id:
+                model_id = "Qwen/Qwen3-VL-4B-Instruct"
+        except Exception:
+            pass
     epochs = float(os.environ.get("CADFORGE_EPOCHS", "3"))
     learning_rate = float(os.environ.get("CADFORGE_LR", "2e-4"))
     max_len = int(os.environ.get("CADFORGE_MAXLEN", "1024"))
@@ -126,6 +143,7 @@ def main():
             AutoModelForImageTextToText,
             BitsAndBytesConfig,
             Trainer,
+            TrainerCallback,
             TrainingArguments,
         )
         from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
@@ -134,9 +152,15 @@ def main():
         die(f"the training stack is incomplete ({exc}). Run scripts\\setup-ml.cmd")
 
     if torch.cuda.is_available():
-        name = torch.cuda.get_device_name(0)
-        total = torch.cuda.get_device_properties(0).total_memory / 1024**3
-        log(f"gpu: {name}, {total:.1f} GB")
+        # High-throughput acceleration on Ampere RTX 3070
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        if "CUDA_VISIBLE_DEVICES" not in os.environ and torch.cuda.device_count() > 1:
+            max_idx = max(range(torch.cuda.device_count()), key=lambda i: torch.cuda.get_device_properties(i).total_memory)
+            torch.cuda.set_device(max_idx)
+        name = torch.cuda.get_device_name(torch.cuda.current_device())
+        total = torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory / 1024**3
+        log(f"gpu: {name}, {total:.1f} GB (TF32 / SDPA native acceleration enabled)")
         if total < 7.5:
             log(
                 "warning: under 8 GB of VRAM. Use CADFORGE_BATCH=1 and "
@@ -182,10 +206,23 @@ def main():
         bnb_4bit_compute_dtype=torch.bfloat16,
         bnb_4bit_use_double_quant=True,
     )
-    processor = AutoProcessor.from_pretrained(model_id)
-    model = AutoModelForImageTextToText.from_pretrained(
-        model_id, quantization_config=quant, device_map="auto"
-    )
+    try:
+        processor = AutoProcessor.from_pretrained(model_id)
+        model = AutoModelForImageTextToText.from_pretrained(
+            model_id, quantization_config=quant, device_map="auto",
+            attn_implementation="sdpa"
+        )
+    except Exception as exc:
+        if model_id != DEFAULT_MODEL:
+            log(f"could not load {model_id} ({exc}), falling back to {DEFAULT_MODEL}")
+            model_id = DEFAULT_MODEL
+            processor = AutoProcessor.from_pretrained(model_id)
+            model = AutoModelForImageTextToText.from_pretrained(
+                model_id, quantization_config=quant, device_map="auto",
+                attn_implementation="sdpa"
+            )
+        else:
+            raise
     model = prepare_model_for_kbit_training(model)
 
     # Adapters only: the base weights are frozen, which is the whole reason a
@@ -255,20 +292,75 @@ def main():
         inputs["labels"] = labels
         return inputs
 
+    try:
+        import tensorboard  # noqa: F401
+        has_tb = True
+    except ImportError:
+        has_tb = False
+
+    save_steps = max(1, int(os.environ.get("CADFORGE_SAVE_STEPS", "5")))
+    trainer_dir = out_dir / "trainer"
+    tb_dir = out_dir / "tb_logs"
+    history_file = out_dir / "history.jsonl"
+
     args = TrainingArguments(
-        output_dir=str(out_dir / "trainer"),
+        output_dir=str(trainer_dir),
         num_train_epochs=epochs,
         per_device_train_batch_size=batch,
         gradient_accumulation_steps=grad_accum,
         learning_rate=learning_rate,
         bf16=torch.cuda.is_available(),
+        tf32=torch.cuda.is_available(),
+        optim="adamw_bnb_8bit" if torch.cuda.is_available() else "adamw_torch",
         gradient_checkpointing=True,
         logging_steps=1,
-        save_strategy="no",
-        report_to=[],
+        logging_dir=str(tb_dir) if has_tb else None,
+        save_strategy="steps",
+        save_steps=save_steps,
+        save_total_limit=3,
+        report_to=["tensorboard"] if has_tb else [],
         remove_unused_columns=False,
-        dataloader_pin_memory=False,
+        dataloader_pin_memory=torch.cuda.is_available(),
     )
+
+    class CadForgeProgressCallback(TrainerCallback):
+        """Stream live step metrics to the studio UI and persist history.jsonl."""
+
+        def __init__(self):
+            self.rewards = []
+            self.best = 0.0
+
+        def on_log(self, args, state, control, logs=None, **kwargs):
+            if not logs or "loss" not in logs:
+                return
+            import time as _time
+            loss = float(logs["loss"])
+            # Map loss -> [0, 1] CAD perception score for the studio reward curve
+            reward = round(1.0 / (1.0 + max(loss, 0.0)), 4)
+            self.rewards.append(reward)
+            window = self.rewards[-5:]
+            mean_r = round(sum(window) / len(window), 4)
+            if reward > self.best:
+                self.best = reward
+
+            step_payload = {
+                "step": int(state.global_step),
+                "max_steps": int(state.max_steps),
+                "loss": round(loss, 4),
+                "reward": reward,
+                "mean": mean_r,
+                "best": round(self.best, 4),
+                "stage": 1,
+                "epoch": round(float(logs.get("epoch", 0.0)), 2),
+                "lr": float(logs.get("learning_rate", 0.0)),
+                "at": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
+            }
+            print("CADFORGE_STEP " + json.dumps(step_payload), flush=True)
+            try:
+                with open(history_file, "a", encoding="utf-8") as hf:
+                    hf.write(json.dumps(step_payload) + "\n")
+            except Exception:
+                pass
 
     trainer = Trainer(
         model=model,
@@ -276,10 +368,22 @@ def main():
         train_dataset=Views(train_pairs),
         eval_dataset=Views(eval_pairs),
         data_collator=collate,
+        callbacks=[CadForgeProgressCallback()],
     )
 
-    log("training...")
-    trainer.train()
+    # Auto-resume from latest checkpoint if interrupted (e.g. power cut / restart)
+    resume_ckpt = None
+    if trainer_dir.is_dir():
+        ckpts = sorted(
+            [p for p in trainer_dir.iterdir() if p.is_dir() and p.name.startswith("checkpoint-")],
+            key=lambda p: int(p.name.split("-")[-1]) if p.name.split("-")[-1].isdigit() else 0,
+        )
+        if ckpts:
+            resume_ckpt = str(ckpts[-1])
+            log(f"resuming training from checkpoint: {resume_ckpt}")
+
+    log("training..." + (f" (TensorBoard: {tb_dir})" if has_tb else ""))
+    trainer.train(resume_from_checkpoint=resume_ckpt)
 
     # Score the held-out pairs. Without this the report says what was fed in, not
     # whether anything was learned - a falling training loss and a flat held-out

@@ -793,17 +793,22 @@ async fn vision_command(
     let path = std::env::temp_dir().join(format!("cadforge-predict-{}.rgba", uuid::Uuid::new_v4()));
     std::fs::write(&path, rgba).map_err(|e| format!("could not stage the picture: {e}"))?;
 
-    let (program, args): (&str, Vec<&str>) = if cfg!(windows) {
-        ("cmd", vec!["/C", cmd])
+    let mut command = if cfg!(windows) {
+        let mut c = tokio::process::Command::new("cmd");
+        c.raw_arg("/C").raw_arg(cmd);
+        c
     } else {
-        ("sh", vec!["-c", cmd])
+        let mut c = tokio::process::Command::new("sh");
+        c.arg("-c").arg(cmd);
+        c
     };
-    let mut command = tokio::process::Command::new(program);
     command
-        .args(args)
         .env("CADFORGE_IMAGE", &path)
         .env("CADFORGE_WIDTH", w.to_string())
         .env("CADFORGE_HEIGHT", h.to_string());
+    if let Ok(cuda_vis) = std::env::var("CUDA_VISIBLE_DEVICES") {
+        command.env("CUDA_VISIBLE_DEVICES", cuda_vis);
+    }
     if let Some(adapter) = adapter {
         command.env("CADFORGE_ADAPTER", adapter);
     }
@@ -1146,8 +1151,13 @@ async fn deploy_run(
     let adapter = run
         .outputs
         .iter()
-        .filter_map(|o| o.split('/').next())
-        .find(|seg| seg.to_lowercase().contains("adapter"));
+        .find(|o| o.to_lowercase().contains("adapter"))
+        .map(|o| {
+            o.split('/')
+                .find(|s| s.to_lowercase().contains("adapter"))
+                .unwrap_or(o.as_str())
+                .to_string()
+        });
     let Some(adapter) = adapter else {
         return Err(ApiError::bad_request(format!(
             "this run produced no adapter to deploy - it wrote {}. Nothing was trained to serve.",
@@ -1373,6 +1383,116 @@ async fn score_rewards(
     Ok(Json(serde_json::json!({ "verdicts": verdicts })))
 }
 
+#[derive(Deserialize)]
+struct CodegenRequest {
+    program: crate::ops::Program,
+}
+
+/// Generate both FreeCAD Python macro and SolidWorks VBA macro (.bas) from an operation program.
+async fn codegen(
+    State(app): State<Arc<App>>,
+    Json(body): Json<CodegenRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    body.program.validate().map_err(ApiError::bad_request)?;
+    let out_dir = app.root.join("rebuild").join("preview");
+    let freecad = crate::freecad::script(&body.program, &out_dir).map_err(ApiError::bad_request)?;
+    let solidworks = crate::swmacro::script(&body.program).map_err(ApiError::bad_request)?;
+    let json_text = serde_json::to_string_pretty(&body.program).unwrap_or_default();
+    Ok(Json(serde_json::json!({
+        "freecad": freecad,
+        "solidworks": solidworks,
+        "json": json_text,
+    })))
+}
+
+/// Return full persisted training history, checkpoints, and TensorBoard path for a run.
+async fn run_history(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let run = {
+        let db = app.db.lock().unwrap();
+        db.runs
+            .iter()
+            .find(|r| r.id == id)
+            .cloned()
+            .ok_or_else(|| ApiError::not_found("run"))?
+    };
+
+    let run_dir = app.root.join("runs").join(&id);
+    let history_path = run_dir.join("history.jsonl");
+    let mut history_rows: Vec<serde_json::Value> = Vec::new();
+    if let Ok(raw) = std::fs::read_to_string(&history_path) {
+        for line in raw.lines() {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(line) {
+                history_rows.push(val);
+            }
+        }
+    }
+
+    let report_path = run_dir.join("training-report.json");
+    let report: Option<serde_json::Value> = std::fs::read_to_string(&report_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+
+    let mut checkpoints: Vec<String> = Vec::new();
+    let trainer_dir = run_dir.join("trainer");
+    if let Ok(entries) = std::fs::read_dir(&trainer_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("checkpoint-") && entry.path().is_dir() {
+                checkpoints.push(name);
+            }
+        }
+    }
+    checkpoints.sort();
+
+    let has_tb = run_dir.join("tb_logs").is_dir();
+
+    Ok(Json(serde_json::json!({
+        "run": run,
+        "history": history_rows,
+        "report": report,
+        "checkpoints": checkpoints,
+        "has_tensorboard": has_tb,
+    })))
+}
+
+/// Launch local TensorBoard on port 6006 pointing at `data/runs`.
+async fn launch_tensorboard(
+    State(app): State<Arc<App>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let runs_dir = app.root.join("runs");
+    let _ = std::fs::create_dir_all(&runs_dir);
+
+    // Check if port 6006 is already listening
+    let already_up = std::net::TcpStream::connect("127.0.0.1:6006").is_ok();
+    if !already_up {
+        let py = std::env::var("CADFORGE_PYTHON").unwrap_or_else(|_| "python".to_string());
+        let mut cmd = std::process::Command::new(py);
+        cmd.args([
+            "-m",
+            "tensorboard.main",
+            "--logdir",
+            &runs_dir.to_string_lossy(),
+            "--port",
+            "6006",
+            "--host",
+            "127.0.0.1",
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+        cmd.spawn()
+            .map_err(|e| ApiError::bad_request(format!("could not launch TensorBoard: {e}")))?;
+    }
+
+    Ok(Json(serde_json::json!({
+        "url": "http://localhost:6006",
+        "already_running": already_up,
+        "logdir": runs_dir.to_string_lossy(),
+    })))
+}
+
 pub fn router(app: Arc<App>) -> axum::Router {
     use axum::extract::DefaultBodyLimit;
     use axum::routing::{delete, get, post, put};
@@ -1384,6 +1504,8 @@ pub fn router(app: Arc<App>) -> axum::Router {
         .route("/api/engines", get(engines))
         .route("/api/predict", post(predict))
         .route("/api/rebuild", post(rebuild))
+        .route("/api/codegen", post(codegen))
+        .route("/api/tensorboard", post(launch_tensorboard))
         .route("/api/events", get(events))
         .route("/api/assets/events", get(asset_events))
         .route("/api/assets", post(upload_asset))
@@ -1401,6 +1523,7 @@ pub fn router(app: Arc<App>) -> axum::Router {
         .route("/api/runs", post(create_run))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/deploy", post(deploy_run))
+        .route("/api/runs/{id}/history", get(run_history))
         .route("/api/deployment", get(deployment).delete(undeploy))
         .route("/api/rewards", post(create_reward))
         .route(

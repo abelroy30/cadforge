@@ -14,6 +14,7 @@ setlocal
 cd /d "%~dp0.."
 
 set PYTHON=%CADFORGE_PYTHON%
+if "%PYTHON%"=="" if exist ".venv\Scripts\python.exe" set PYTHON=.venv\Scripts\python.exe
 if "%PYTHON%"=="" set PYTHON=python
 
 REM The dataset manifest the studio wrote for a run lives under runs\<id>. Point

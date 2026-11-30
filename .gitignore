@@ -6,3 +6,7 @@
 preview/
 __pycache__/
 *.pyc
+.venv/
+samples/
+models/
+runs/

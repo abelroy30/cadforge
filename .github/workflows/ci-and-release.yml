@@ -1,0 +1,63 @@
+name: CI & Windows Release
+
+on:
+  push:
+    branches: ["master", "main"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["master", "main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-build:
+    name: Build & Test Windows Binary
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run automated test suite
+        run: cargo test --release
+
+      - name: Compile release binary
+        run: cargo build --release
+
+      - name: Stage distribution bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/cadforge.exe dist/
+          Copy-Item static -Recurse dist/static
+          Copy-Item ml -Recurse dist/ml
+          Copy-Item scripts -Recurse dist/scripts
+          Copy-Item tools -Recurse dist/tools
+          Copy-Item docs -Recurse dist/docs
+          Copy-Item run.cmd, run-with-ml.cmd, watch.cmd, README.md dist/
+          Get-ChildItem -Recurse -Directory dist -Filter __pycache__ -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: Compress-Archive -Path dist/* -DestinationPath cadforge-windows.zip -Force
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cadforge-windows-x86_64
+          path: cadforge-windows.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" `
+            cadforge-windows.zip `
+            --title "cadforge $env:GITHUB_REF_NAME" `
+            --notes "Windows pre-built release package. Extract and run run.cmd or run-with-ml.cmd."

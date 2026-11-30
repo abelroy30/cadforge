@@ -149,16 +149,14 @@ Private Function CaptureViewsOf(doc As SldWorks.ModelDoc2) As Long
     Dim written As Long
     written = 0
 
-    ' Four views by default. Uncomment the rest for a rounder survey - the
-    ' studio accepts as many as you give it, and more views per part is
-    ' simply more training data.
+    ' Six canonical orthographic views + isometric for complete 360-degree training data
     written = written + CaptureOne(doc, fso.BuildPath(outDir, stem & "-front.png"), "*Front", SW_VIEW_FRONT)
-    written = written + CaptureOne(doc, fso.BuildPath(outDir, stem & "-top.png"), "*Top", SW_VIEW_TOP)
+    written = written + CaptureOne(doc, fso.BuildPath(outDir, stem & "-back.png"), "*Back", SW_VIEW_BACK)
+    written = written + CaptureOne(doc, fso.BuildPath(outDir, stem & "-left.png"), "*Left", SW_VIEW_LEFT)
     written = written + CaptureOne(doc, fso.BuildPath(outDir, stem & "-right.png"), "*Right", SW_VIEW_RIGHT)
+    written = written + CaptureOne(doc, fso.BuildPath(outDir, stem & "-top.png"), "*Top", SW_VIEW_TOP)
+    written = written + CaptureOne(doc, fso.BuildPath(outDir, stem & "-bottom.png"), "*Bottom", SW_VIEW_BOTTOM)
     written = written + CaptureOne(doc, fso.BuildPath(outDir, stem & "-iso.png"), "*Isometric", SW_VIEW_ISO)
-    ' written = written + CaptureOne(doc, fso.BuildPath(outDir, stem & "-back.png"), "*Back", SW_VIEW_BACK)
-    ' written = written + CaptureOne(doc, fso.BuildPath(outDir, stem & "-left.png"), "*Left", SW_VIEW_LEFT)
-    ' written = written + CaptureOne(doc, fso.BuildPath(outDir, stem & "-bottom.png"), "*Bottom", SW_VIEW_BOTTOM)
 
     CaptureViewsOf = written
 End Function
