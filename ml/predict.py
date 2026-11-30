@@ -128,12 +128,15 @@ def main():
     adapter = os.environ.get("CADFORGE_ADAPTER") or str(
         __import__("pathlib").Path("data") / "runs" / "adapter"
     )
-    model_id = os.environ.get("CADFORGE_MODEL", "Qwen/Qwen3-VL-4B-Instruct")
+    default_4bit = os.path.join("models", "qwen3-vl-4b-bnb4bit")
+    model_id = os.environ.get("CADFORGE_MODEL", default_4bit if os.path.isdir(default_4bit) else "Qwen/Qwen3-VL-4B-Instruct")
     if not os.path.isdir(model_id):
-        # If CadForge passed an internal UUID, map to Qwen3-VL-4B-Instruct
+        # If CadForge passed an internal UUID, map to local pre-quantized 4-bit model if present
         if len(model_id.split("-")) == 5 or "/" not in model_id:
-            model_id = "Qwen/Qwen3-VL-4B-Instruct"
+            model_id = default_4bit if os.path.isdir(default_4bit) else "Qwen/Qwen3-VL-4B-Instruct"
         for candidate in [
+            default_4bit,
+            os.path.join("..", "models", "qwen3-vl-4b-bnb4bit"),
             os.path.join("models", "qwen3-vl-4b"),
             os.path.join("..", "models", "qwen3-vl-4b"),
             r"D:\AI models\qwen3-vl-4b",
@@ -173,13 +176,24 @@ def main():
         else:
             fail("the staged picture is shorter than its stated size")
 
+    prequantized = False
+    cfg_path = os.path.join(model_id, "config.json")
+    if os.path.isfile(cfg_path):
+        try:
+            with open(cfg_path, "r", encoding="utf-8") as cf:
+                prequantized = "quantization_config" in json.load(cf)
+        except Exception:
+            pass
+
     from transformers import BitsAndBytesConfig
-    quant = BitsAndBytesConfig(
-        load_in_4bit=True,
-        bnb_4bit_quant_type="nf4",
-        bnb_4bit_use_double_quant=True,
-        bnb_4bit_compute_dtype=torch.bfloat16,
-    ) if torch.cuda.is_available() else None
+    quant = None
+    if not prequantized and torch.cuda.is_available():
+        quant = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=torch.bfloat16,
+        )
 
     if os.path.isdir(adapter):
         log(f"loading adapter {adapter}")

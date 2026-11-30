@@ -30,7 +30,11 @@ import os
 import sys
 from pathlib import Path
 
-DEFAULT_MODEL = "Qwen/Qwen3-VL-4B-Instruct"
+DEFAULT_MODEL = (
+    "models/qwen3-vl-4b-bnb4bit"
+    if os.path.isdir("models/qwen3-vl-4b-bnb4bit")
+    else "Qwen/Qwen3-VL-4B-Instruct"
+)
 
 # The instruction is fixed so the model learns one job: picture(s) -> program.
 INSTRUCTION = (
@@ -119,7 +123,7 @@ def main():
             run_name = run_info.get("name", "").lower()
             base_id = run_info.get("base_model_id", "").lower()
             if "qwen3" in run_name or "qwen3" in base_id:
-                model_id = "Qwen/Qwen3-VL-4B-Instruct"
+                model_id = DEFAULT_MODEL
         except Exception:
             pass
     epochs = float(os.environ.get("CADFORGE_EPOCHS", "3"))
@@ -199,18 +203,34 @@ def main():
 
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    log(f"loading {model_id} in 4-bit")
-    quant = BitsAndBytesConfig(
-        load_in_4bit=True,
-        bnb_4bit_quant_type="nf4",
-        bnb_4bit_compute_dtype=torch.bfloat16,
-        bnb_4bit_use_double_quant=True,
-    )
-    processor = AutoProcessor.from_pretrained(model_id)
-    model = AutoModelForImageTextToText.from_pretrained(
-        model_id, quantization_config=quant, device_map="auto",
-        attn_implementation="sdpa"
-    )
+    # Detect if model_id is already pre-quantized on disk (e.g. models/qwen3-vl-4b-bnb4bit)
+    prequantized = False
+    cfg_path = Path(model_id) / "config.json"
+    if cfg_path.is_file():
+        try:
+            prequantized = "quantization_config" in json.loads(cfg_path.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+
+    if prequantized:
+        log(f"loading pre-quantized 4-bit model from {model_id}")
+        processor = AutoProcessor.from_pretrained(model_id)
+        model = AutoModelForImageTextToText.from_pretrained(
+            model_id, device_map="auto", attn_implementation="sdpa"
+        )
+    else:
+        log(f"loading {model_id} in 4-bit")
+        quant = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_compute_dtype=torch.bfloat16,
+            bnb_4bit_use_double_quant=True,
+        )
+        processor = AutoProcessor.from_pretrained(model_id)
+        model = AutoModelForImageTextToText.from_pretrained(
+            model_id, quantization_config=quant, device_map="auto",
+            attn_implementation="sdpa"
+        )
     model = prepare_model_for_kbit_training(model)
 
     # Adapters only: the base weights are frozen, which is the whole reason a
