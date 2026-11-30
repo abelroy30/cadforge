@@ -206,6 +206,7 @@ async function refresh() {
   renderSources();
   renderModels();
   renderDatasets();
+  renderDatasetManager();
   renderRuns();
   renderPickers();
   renderRewards();
@@ -336,6 +337,156 @@ function renderRuns() {
   section(list, rows, "No runs yet.");
   const cancel = $("#btn-cancel-run");
   if (cancel) cancel.disabled = !activeRunId;
+}
+
+function renderDatasetManager() {
+  const fList = $("#ds-folder-list");
+  if (fList) {
+    const fRows = (STATE.sources || []).map((s) => {
+      const row = el("div", "row");
+      const label = s.label || s.path;
+      row.append(el("span", "name", label));
+      row.append(el("span", "chip-kind", (s.indexed || 0) + " files"));
+      const scanBtn = el("button", "ghost mini", "Scan");
+      scanBtn.type = "button";
+      scanBtn.title = "Rescan this folder for new CAD parts and views";
+      scanBtn.addEventListener("click", async () => {
+        scanBtn.disabled = true;
+        await api("/api/sources/" + s.id + "/scan", { method: "POST" });
+        await refresh();
+      });
+      const delBtn = el("button", "ghost mini", "Remove");
+      delBtn.type = "button";
+      delBtn.title = "Remove this folder and its indexed entries from the studio";
+      delBtn.addEventListener("click", async () => {
+        await api("/api/sources/" + s.id, { method: "DELETE" });
+        await refresh();
+      });
+      row.append(scanBtn, delBtn);
+      return row;
+    });
+    section(fList, fRows, "No dataset folders added yet.");
+  }
+
+  const dList = $("#ds-manage-list");
+  if (dList) {
+    const dRows = (STATE.datasets || []).map((d) => {
+      const row = el("div", "row");
+      row.append(el("span", "name", d.name));
+      row.append(el("span", "chip-kind", (d.asset_ids || []).length + " assets"));
+      const delBtn = el("button", "ghost mini", "Remove");
+      delBtn.type = "button";
+      delBtn.title = "Delete this dataset from the studio";
+      delBtn.addEventListener("click", async () => {
+        await api("/api/datasets/" + d.id, { method: "DELETE" });
+        await refresh();
+      });
+      row.append(delBtn);
+      return row;
+    });
+    section(dList, dRows, "No saved datasets yet.");
+  }
+}
+
+let ALBUM_ITEMS = [];
+const ALBUM_SELECTED = new Set();
+let albumFilter = "all";
+
+async function openAlbumModal() {
+  const modal = $("#album-modal");
+  if (!modal) return;
+  modal.hidden = false;
+  const grid = $("#album-grid");
+  if (grid) grid.textContent = "Loading album...";
+  try {
+    const res = await api("/api/datasets/album");
+    ALBUM_ITEMS = res.items || [];
+    renderAlbumGrid();
+  } catch (err) {
+    if (grid) grid.textContent = "Failed to load album: " + err.message;
+  }
+}
+
+function renderAlbumGrid() {
+  const grid = $("#album-grid");
+  const countEl = $("#album-count");
+  if (!grid) return;
+  grid.textContent = "";
+  const filtered = ALBUM_ITEMS.filter((item) => {
+    if (albumFilter === "parts") return item.kind !== "assembly" && item.kind !== "images";
+    if (albumFilter === "asm") return item.kind === "assembly";
+    if (albumFilter === "ready") return item.has_program && item.view_count > 0;
+    return true;
+  });
+  if (countEl) countEl.textContent = filtered.length + " item(s)";
+  filtered.forEach((item) => {
+    const card = el("div", "album-card");
+    const thumb = el("div", "album-thumb");
+    if (item.thumb) {
+      const img = el("img");
+      img.src = item.thumb;
+      img.alt = item.title;
+      thumb.append(img);
+    } else {
+      thumb.append(el("span", "hint small", item.kind));
+    }
+    const head = el("div", "album-card-head");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = (item.asset_ids || []).every((id) => ALBUM_SELECTED.has(id)) && (item.asset_ids || []).length > 0;
+    cb.addEventListener("click", (e) => e.stopPropagation());
+    cb.addEventListener("change", () => {
+      (item.asset_ids || []).forEach((id) => {
+        if (cb.checked) ALBUM_SELECTED.add(id);
+        else ALBUM_SELECTED.delete(id);
+      });
+    });
+    head.append(cb, el("span", null, item.title));
+
+    const meta = el("div", "album-card-meta");
+    meta.append(el("span", null, item.kind + (item.has_program ? " · trainable" : "")));
+    meta.append(el("span", null, item.view_count + " views"));
+
+    card.append(thumb, head, meta);
+    card.addEventListener("click", () => {
+      document.querySelectorAll(".album-card.active").forEach((c) => c.classList.remove("active"));
+      card.classList.add("active");
+      showAlbumDetail(item);
+    });
+    grid.append(card);
+  });
+}
+
+function showAlbumDetail(item) {
+  const detail = $("#album-detail");
+  if (!detail) return;
+  detail.textContent = "";
+  detail.append(el("h3", null, item.title + " (" + item.kind + ")"));
+  detail.append(el("p", "hint small",
+    "Document: " + (item.doc_name || "none") +
+    " · Views: " + item.view_count +
+    " · Trainable program: " + (item.has_program ? "Yes" : "Export STEP/History needed")
+  ));
+  if (item.doc_id) {
+    const openBtn = el("button", "ghost mini", "Load in 3D Viewport");
+    openBtn.type = "button";
+    openBtn.title = "Select this CAD model in the main 3D viewport";
+    openBtn.addEventListener("click", () => {
+      $("#album-modal").hidden = true;
+      selectAsset(item.doc_id);
+    });
+    detail.append(openBtn);
+  }
+  const vg = el("div", "album-views-grid");
+  (item.views || []).forEach((v) => {
+    const tile = el("div", "album-view-tile");
+    const img = el("img");
+    img.src = v.url;
+    img.alt = v.name;
+    tile.append(img, el("span", null, v.name));
+    vg.append(tile);
+  });
+  detail.append(vg);
 }
 
 function renderPickers() {
@@ -2186,6 +2337,112 @@ function wire() {
       a.download = "cadforge_part." + ext;
       a.click();
       URL.revokeObjectURL(a.href);
+    });
+  }
+
+  // Datasets Tab & Visual Album Browser
+  const btnDsAdd = $("#btn-ds-add-folder");
+  if (btnDsAdd) {
+    btnDsAdd.addEventListener("click", async () => {
+      const inp = $("#ds-folder-path");
+      const path = inp ? inp.value.trim() : "";
+      if (!path) return;
+      btnDsAdd.disabled = true;
+      try {
+        const s = await api("/api/sources", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ path, label: "" }),
+        });
+        await api("/api/sources/" + s.id + "/scan", { method: "POST" });
+        if (inp) inp.value = "";
+        await refresh();
+      } catch (err) {
+        alert("Could not add folder: " + err.message);
+      } finally {
+        btnDsAdd.disabled = false;
+      }
+    });
+  }
+
+  const btnSwExtract = $("#btn-sw-extract");
+  if (btnSwExtract) {
+    btnSwExtract.addEventListener("click", async () => {
+      const inDir = $("#sw-extract-in") ? $("#sw-extract-in").value.trim() : "";
+      const outDir = $("#sw-extract-out") ? $("#sw-extract-out").value.trim() : "data/sw_extracted";
+      const logBox = $("#sw-extract-log");
+      if (!inDir) { alert("Enter a source CAD folder path first."); return; }
+      btnSwExtract.disabled = true;
+      if (logBox) logBox.textContent = "Starting SolidWorks automated extraction...\n";
+      try {
+        await api("/api/extract/solidworks", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ input_dir: inDir, output_dir: outDir }),
+        });
+        const poll = setInterval(async () => {
+          try {
+            const st = await api("/api/extract/solidworks/status");
+            if (logBox) {
+              logBox.textContent = (st.lines || []).join("\n");
+              logBox.scrollTop = logBox.scrollHeight;
+            }
+            if (st.done) {
+              clearInterval(poll);
+              btnSwExtract.disabled = false;
+            }
+          } catch (_) {
+            clearInterval(poll);
+            btnSwExtract.disabled = false;
+          }
+        }, 2500);
+      } catch (err) {
+        if (logBox) logBox.textContent += "Error: " + err.message;
+        btnSwExtract.disabled = false;
+      }
+    });
+  }
+
+  const btnOpenAlbum = $("#btn-open-album");
+  if (btnOpenAlbum) btnOpenAlbum.addEventListener("click", openAlbumModal);
+  const btnAlbumClose = $("#btn-album-close");
+  if (btnAlbumClose) btnAlbumClose.addEventListener("click", () => { $("#album-modal").hidden = true; });
+  const albumModal = $("#album-modal");
+  if (albumModal) {
+    albumModal.addEventListener("click", (e) => { if (e.target === albumModal) albumModal.hidden = true; });
+  }
+
+  const albumFilters = {
+    all: $("#album-filter-all"),
+    parts: $("#album-filter-parts"),
+    asm: $("#album-filter-asm"),
+    ready: $("#album-filter-ready"),
+  };
+  Object.keys(albumFilters).forEach((k) => {
+    const btn = albumFilters[k];
+    if (btn) {
+      btn.addEventListener("click", () => {
+        albumFilter = k;
+        Object.values(albumFilters).forEach((b) => b && b.classList.remove("on"));
+        btn.classList.add("on");
+        renderAlbumGrid();
+      });
+    }
+  });
+
+  const btnAlbumMakeDs = $("#btn-album-make-dataset");
+  if (btnAlbumMakeDs) {
+    btnAlbumMakeDs.addEventListener("click", async () => {
+      if (!ALBUM_SELECTED.size) { alert("Tick at least one CAD card in the album first."); return; }
+      const name = prompt("Dataset name:", "Album Dataset (" + ALBUM_SELECTED.size + " assets)");
+      if (!name) return;
+      await api("/api/datasets", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name, asset_ids: Array.from(ALBUM_SELECTED) }),
+      });
+      $("#album-modal").hidden = true;
+      await refresh();
     });
   }
 

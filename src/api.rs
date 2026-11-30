@@ -1527,6 +1527,158 @@ async fn launch_tensorboard(
     })))
 }
 
+#[derive(Deserialize)]
+struct SwExtractRequest {
+    input_dir: String,
+    #[serde(default)]
+    output_dir: String,
+    #[serde(default)]
+    limit: usize,
+}
+
+/// Launch automated SolidWorks extraction (feature tree + parameters + mates + 6-8 views).
+async fn extract_solidworks(
+    State(app): State<Arc<App>>,
+    Json(body): Json<SwExtractRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let in_dir = body.input_dir.trim();
+    if in_dir.is_empty() || !std::path::Path::new(in_dir).is_dir() {
+        return Err(ApiError::bad_request("input_dir must be an existing folder"));
+    }
+    let out_dir = if body.output_dir.trim().is_empty() {
+        app.root.join("sw_extracted").to_string_lossy().to_string()
+    } else {
+        body.output_dir.trim().to_string()
+    };
+
+    let log_path = app.root.join("sw_extract.log");
+    let log_file = std::fs::File::create(&log_path)
+        .map_err(|e| ApiError::bad_request(format!("could not create log file: {e}")))?;
+    let log_err = log_file
+        .try_clone()
+        .map_err(|e| ApiError::bad_request(format!("could not clone log handle: {e}")))?;
+
+    let py = std::env::var("CADFORGE_PYTHON").unwrap_or_else(|_| "python".to_string());
+    let mut cmd = std::process::Command::new(py);
+    cmd.args([
+        "-u",
+        "scripts/extract_solidworks_dataset.py",
+        "-i",
+        in_dir,
+        "-o",
+        &out_dir,
+    ]);
+    if body.limit > 0 {
+        cmd.args(["--limit", &body.limit.to_string()]);
+    }
+    cmd.stdout(std::process::Stdio::from(log_file))
+        .stderr(std::process::Stdio::from(log_err))
+        .spawn()
+        .map_err(|e| ApiError::bad_request(format!("could not start extractor: {e}")))?;
+
+    Ok(Json(serde_json::json!({
+        "started": true,
+        "input_dir": in_dir,
+        "output_dir": out_dir,
+        "log_file": log_path.to_string_lossy(),
+    })))
+}
+
+/// Return recent SolidWorks extraction log lines.
+async fn extract_solidworks_status(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
+    let log_path = app.root.join("sw_extract.log");
+    let raw = std::fs::read_to_string(&log_path).unwrap_or_default();
+    let lines: Vec<&str> = raw.lines().collect();
+    let tail_start = lines.len().saturating_sub(30);
+    let done = lines.iter().any(|l| l.starts_with("[Done]"));
+    Json(serde_json::json!({
+        "done": done,
+        "lines": &lines[tail_start..],
+    }))
+}
+
+/// Group indexed assets into an Album of parts & assemblies with their 6-8 views.
+async fn datasets_album(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
+    use std::collections::BTreeMap;
+    let db = app.db.lock().unwrap();
+    let mut groups: BTreeMap<String, Vec<&Asset>> = BTreeMap::new();
+    for a in &db.assets {
+        let base = crate::dataset::base_name(&a.name).to_lowercase();
+        groups.entry(base).or_default().push(a);
+    }
+
+    let mut items: Vec<serde_json::Value> = Vec::new();
+    for (_key, assets) in groups {
+        let doc = assets
+            .iter()
+            .filter(|a| {
+                matches!(
+                    a.kind,
+                    AssetKind::Step
+                        | AssetKind::History
+                        | AssetKind::SwPart
+                        | AssetKind::SwAssembly
+                        | AssetKind::Mesh
+                )
+            })
+            .max_by_key(|a| match a.kind {
+                AssetKind::Step | AssetKind::History => 3,
+                AssetKind::SwAssembly | AssetKind::SwPart => 2,
+                _ => 1,
+            })
+            .copied();
+
+        let views: Vec<serde_json::Value> = assets
+            .iter()
+            .filter(|a| a.kind == AssetKind::Image || a.lane == "image" || a.lane == "view")
+            .map(|v| {
+                serde_json::json!({
+                    "id": v.id,
+                    "name": v.name,
+                    "url": format!("/api/assets/{}/file", v.id),
+                })
+            })
+            .collect();
+
+        let title = doc
+            .map(|d| crate::dataset::base_name(&d.name))
+            .or_else(|| assets.first().map(|a| crate::dataset::base_name(&a.name)))
+            .unwrap_or_default();
+        let kind_label = match doc.map(|d| &d.kind) {
+            Some(AssetKind::SwAssembly) => "assembly",
+            Some(AssetKind::SwPart) => "swpart",
+            Some(AssetKind::Step) => "step",
+            Some(AssetKind::History) => "history",
+            Some(AssetKind::Mesh) => "mesh",
+            _ => "images",
+        };
+        let has_program = assets.iter().any(|a| {
+            matches!(a.kind, AssetKind::Step | AssetKind::History)
+        });
+        let asset_ids: Vec<&str> = assets.iter().map(|a| a.id.as_str()).collect();
+        let thumb = views
+            .iter()
+            .find(|v| v["name"].as_str().unwrap_or("").contains("-iso"))
+            .or_else(|| views.first())
+            .and_then(|v| v["url"].as_str())
+            .map(str::to_string);
+
+        items.push(serde_json::json!({
+            "title": title,
+            "kind": kind_label,
+            "doc_id": doc.map(|d| d.id.clone()),
+            "doc_name": doc.map(|d| d.name.clone()),
+            "has_program": has_program,
+            "view_count": views.len(),
+            "views": views,
+            "thumb": thumb,
+            "asset_ids": asset_ids,
+        }));
+    }
+
+    Json(serde_json::json!({ "items": items }))
+}
+
 pub fn router(app: Arc<App>) -> axum::Router {
     use axum::extract::DefaultBodyLimit;
     use axum::routing::{delete, get, post, put};
@@ -1552,8 +1704,11 @@ pub fn router(app: Arc<App>) -> axum::Router {
         .route("/api/models", post(create_model))
         .route("/api/models/{id}", delete(delete_model))
         .route("/api/datasets", post(create_dataset))
+        .route("/api/datasets/album", get(datasets_album))
         .route("/api/datasets/{id}", delete(delete_dataset))
         .route("/api/datasets/{id}/export", get(export_dataset))
+        .route("/api/extract/solidworks", post(extract_solidworks))
+        .route("/api/extract/solidworks/status", get(extract_solidworks_status))
         .route("/api/runs", post(create_run))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/deploy", post(deploy_run))

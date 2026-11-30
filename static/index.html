@@ -36,8 +36,9 @@
 
   <!-- LEFT: files, then everything the studio has read out of them. -->
   <aside class="panel left" aria-label="Files and artifacts">
-    <nav class="tabs" id="left-tabs" role="tablist" aria-label="Files, activity and runs">
+    <nav class="tabs" id="left-tabs" role="tablist" aria-label="Files, datasets, activity and runs">
       <button type="button" class="tab on" data-panel="left" data-tab="files" title="Folders, files, artifacts and datasets">Files</button>
+      <button type="button" class="tab" data-panel="left" data-tab="datasets" title="Manage dataset folders, run SolidWorks automated extraction, and browse the visual CAD album">Datasets</button>
       <button type="button" class="tab" data-panel="left" data-tab="activity" title="What the studio is doing right now, and how much is on disk">Activity</button>
       <button type="button" class="tab" data-panel="left" data-tab="runs" title="Training runs and what came of them">Runs</button>
     </nav>
@@ -121,6 +122,33 @@
     <section data-tab="runs" class="card grow">
       <div class="card-head"><h2>Runs</h2></div>
       <div class="list" id="run-list"></div>
+    </section>
+
+    <section data-tab="datasets" class="card">
+      <div class="card-head"><h2>Dataset Folders</h2>
+        <button type="button" class="primary mini" id="btn-open-album" title="Open visual Album browser to inspect parts, assemblies, 6-8 views, and build datasets">Browse Album</button></div>
+      <p class="hint">Add or remove entire folders of CAD parts, assemblies, and multi-angle snapshots.</p>
+      <div class="source-add">
+        <input type="text" id="ds-folder-path" placeholder="C:\path\to\solidworks\parts" spellcheck="false" title="Absolute path of a CAD folder to add" />
+        <button type="button" class="primary" id="btn-ds-add-folder" title="Add folder and index its CAD files">Add</button>
+      </div>
+      <div class="list" id="ds-folder-list"></div>
+    </section>
+
+    <section data-tab="datasets" class="card">
+      <div class="card-head"><h2>SolidWorks Auto-Extractor</h2></div>
+      <p class="hint">Automatically open .sldprt/.sldasm in SolidWorks, extract Feature Tree / Mates + parameters, export STEP, and capture 6-8 views.</p>
+      <div class="run-form">
+        <label>Source CAD folder<input type="text" id="sw-extract-in" placeholder="C:\Users\terminator\Desktop\Projects\CAD_AI\data\dataset_1000parts" spellcheck="false" title="Folder containing .sldprt and .sldasm files" /></label>
+        <label>Output dataset folder<input type="text" id="sw-extract-out" value="data/sw_extracted" spellcheck="false" title="Destination folder for sorted parts, assemblies, and views" /></label>
+        <button type="button" class="primary" id="btn-sw-extract" title="Launch SolidWorks automated extraction on the source folder">Extract via SolidWorks</button>
+      </div>
+      <pre class="console" id="sw-extract-log"></pre>
+    </section>
+
+    <section data-tab="datasets" class="card grow">
+      <div class="card-head"><h2>Saved Datasets</h2></div>
+      <div class="list" id="ds-manage-list"></div>
     </section>
 
   </aside>
@@ -284,6 +312,32 @@
           <button type="button" class="ghost mini" id="btn-cmp-download" title="Download displayed code file">Download</button>
         </div>
         <pre class="code-box" id="compare-code-view">// Generated code will appear here</pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Visual CAD Album Browser Modal -->
+<div class="modal-backdrop" id="album-modal" hidden>
+  <div class="modal-window" role="dialog" aria-modal="true" aria-labelledby="album-title">
+    <div class="modal-head">
+      <h2 id="album-title">CAD Dataset Album &amp; Multi-View Browser</h2>
+      <div class="modal-actions">
+        <button type="button" class="primary mini" id="btn-album-make-dataset" title="Create a new training dataset from the ticked album items">New Dataset from Selected</button>
+        <button type="button" class="ghost mini" id="btn-album-close" title="Close album browser">Close</button>
+      </div>
+    </div>
+    <div class="album-toolbar">
+      <button type="button" class="chip on" id="album-filter-all" title="Show all parts and assemblies">All</button>
+      <button type="button" class="chip" id="album-filter-parts" title="Show only CAD parts">Parts</button>
+      <button type="button" class="chip" id="album-filter-asm" title="Show only SolidWorks assemblies">Assemblies</button>
+      <button type="button" class="chip" id="album-filter-ready" title="Show only trainable items with programs">Trainable</button>
+      <span class="hint small" id="album-count">0 items</span>
+    </div>
+    <div class="album-body">
+      <div class="album-grid" id="album-grid"></div>
+      <div class="album-detail" id="album-detail">
+        <p class="hint">Click any CAD card on the left to inspect all its 6–8 views and extracted parameters.</p>
       </div>
     </div>
   </div>

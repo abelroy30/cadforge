@@ -423,3 +423,21 @@ table.streams td.num{text-align:right;white-space:nowrap;}
 .code-box{background:#070a0e;border:1px solid #1e2733;border-radius:6px;padding:10px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;line-height:1.45;color:#cbd5e1;overflow:auto;max-height:240px;margin:0;white-space:pre;}
 .vision-btn-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;}
 .run-history-meta{font-size:11px;color:#94a3b8;margin-top:2px;}
+
+/* Visual CAD Album Browser */
+.album-toolbar{display:flex;align-items:center;gap:6px;padding:10px 16px;border-bottom:1px solid #1e2733;background:#111722;flex-wrap:wrap;}
+.album-toolbar .hint{margin-left:auto;}
+.album-body{display:grid;grid-template-columns:1.5fr 1fr;gap:1px;background:#1e2733;flex:1;overflow:hidden;min-height:420px;}
+@media (max-width:860px){.album-body{grid-template-columns:1fr;}}
+.album-grid{background:#0b1017;padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;overflow:auto;align-content:start;}
+.album-card{background:#121924;border:1px solid #222e3d;border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;cursor:pointer;transition:border-color 0.15s;}
+.album-card:hover,.album-card.active{border-color:#60a5fa;}
+.album-thumb{background:#070a0e;border-radius:6px;height:110px;display:flex;align-items:center;justify-content:center;overflow:hidden;}
+.album-thumb img{max-width:100%;max-height:100%;object-fit:contain;}
+.album-card-head{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:#e2e8f0;}
+.album-card-meta{display:flex;justify-content:space-between;font-size:10.5px;color:#94a3b8;}
+.album-detail{background:#0e141d;padding:14px;overflow:auto;display:flex;flex-direction:column;gap:10px;}
+.album-views-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;}
+.album-view-tile{background:#070a0e;border:1px solid #1e2733;border-radius:6px;padding:4px;text-align:center;}
+.album-view-tile img{width:100%;height:96px;object-fit:contain;display:block;}
+.album-view-tile span{font-size:10px;color:#94a3b8;}
