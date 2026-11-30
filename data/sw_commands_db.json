@@ -1,0 +1,178 @@
+{
+  "schema_version": 1,
+  "source_benchmarks": [
+    "Autodesk Fusion 360 Gallery Reconstruction Dataset (extrude 84%, sketch 79%, detailing >3x rarer)",
+    "DeepCAD Onshape Sequence Corpus (178k CAD sequences)",
+    "SOLIDWORKS 2026 API Reference (IFeatureManager, ISketchManager, IEquationMgr, IModelDocExtension, IAssemblyDoc)"
+  ],
+  "commands": [
+    {
+      "id": "sw_save_as",
+      "command": "IModelDocExtension.SaveAs3",
+      "ui_name": "Save / Export (SLDPRT, STEP, STL)",
+      "cadforge_op": "save_as",
+      "category": "save_export",
+      "where_to_use": ["part", "assembly", "drawing"],
+      "usage_hit_rate_pct": 98.0,
+      "syntax_vba": "swModel.Extension.SaveAs3(Name, Version, Options, ExportData, Errors, Warnings)",
+      "syntax_json": "{\"op\":\"save_as\",\"format\":\"step\",\"path\":\"part.step\"}",
+      "description": "Saves or exports the active SolidWorks part, assembly, or drawing to native .SLDPRT/.SLDASM or neutral STEP/STL."
+    },
+    {
+      "id": "sw_extrude_boss",
+      "command": "IFeatureManager.FeatureExtrusion2",
+      "ui_name": "Extruded Boss/Base",
+      "cadforge_op": "extrude",
+      "category": "solid_modeling",
+      "where_to_use": ["part"],
+      "usage_hit_rate_pct": 84.0,
+      "syntax_vba": "swFeatMgr.FeatureExtrusion2(Sd, Flip, Dir, T1, T2, D1, D2, Dchk1, Dchk2, Ddir1, Ddir2, Dang1, Dang2, OffsetReverse1, OffsetReverse2, TranslateSurface1, TranslateSurface2, Merge, UseFeatScope, UseAutoSelect, T0, StartOffset, FlipStartOffset)",
+      "syntax_json": "{\"op\":\"extrude\",\"profile\":{\"shape\":\"polygon\",\"points\":[[0,0,0],[60,0,0],[60,40,0],[0,40,0]]},\"distance\":8.0,\"direction\":[0,0,1]}",
+      "description": "Extrudes a closed 2D sketch profile linearly along a normal vector to create a 3D solid body."
+    },
+    {
+      "id": "sw_sketch_line",
+      "command": "ISketchManager.CreateLine",
+      "ui_name": "Sketch Line / Polygon",
+      "cadforge_op": "sketch_polygon",
+      "category": "sketch",
+      "where_to_use": ["part", "sketch", "drawing"],
+      "usage_hit_rate_pct": 79.0,
+      "syntax_vba": "swSketchMgr.CreateLine(X1, Y1, Z1, X2, Y2, Z2)",
+      "syntax_json": "{\"shape\":\"polygon\",\"points\":[[0,0,0],[60,0,0],[60,40,0],[0,40,0]]}",
+      "description": "Creates a 2D straight line segment in the active sketch plane (coordinates in meters in SolidWorks API)."
+    },
+    {
+      "id": "sw_sketch_circle",
+      "command": "ISketchManager.CreateCircleByRadius",
+      "ui_name": "Sketch Circle",
+      "cadforge_op": "sketch_circle",
+      "category": "sketch",
+      "where_to_use": ["part", "sketch", "drawing"],
+      "usage_hit_rate_pct": 62.5,
+      "syntax_vba": "swSketchMgr.CreateCircleByRadius(XC, YC, ZC, Radius)",
+      "syntax_json": "{\"shape\":\"circle\",\"center\":[30,20,0],\"diameter\":12.0}",
+      "description": "Creates a 2D circle from center coordinates and radius in the active sketch."
+    },
+    {
+      "id": "sw_cut_extrude_hole",
+      "command": "IFeatureManager.FeatureCut4",
+      "ui_name": "Extruded Cut / Hole",
+      "cadforge_op": "hole",
+      "category": "solid_modeling",
+      "where_to_use": ["part"],
+      "usage_hit_rate_pct": 58.0,
+      "syntax_vba": "swFeatMgr.FeatureCut4(Sd, Flip, Dir, T1, T2, D1, D2, Dchk1, Dchk2, Ddir1, Ddir2, Dang1, Dang2, OffsetReverse1, OffsetReverse2, TranslateSurface1, TranslateSurface2, NormalCut, UseFeatScope, UseAutoSelect, AssemblyFeatureScope, AutoSelectComponents, PropagateFeatureToParts, T0, StartOffset, FlipStartOffset, OptimizeGeometry)",
+      "syntax_json": "{\"op\":\"hole\",\"diameter\":6.0,\"through\":true,\"at\":[12,10,0],\"axis\":[0,0,1]}",
+      "description": "Cuts material from an existing solid body using a sketch profile (T1=1 for Through All, T1=0 for Blind depth)."
+    },
+    {
+      "id": "sw_sketch_rect",
+      "command": "ISketchManager.CreateCornerRectangle",
+      "ui_name": "Corner Rectangle",
+      "cadforge_op": "sketch_polygon",
+      "category": "sketch",
+      "where_to_use": ["part", "sketch"],
+      "usage_hit_rate_pct": 54.0,
+      "syntax_vba": "swSketchMgr.CreateCornerRectangle(X1, Y1, Z1, X2, Y2, Z2)",
+      "syntax_json": "{\"shape\":\"polygon\",\"points\":[[0,0,0],[W,0,0],[W,H,0],[0,H,0]]}",
+      "description": "Draws an axis-aligned rectangle from two opposite corners in the active sketch."
+    },
+    {
+      "id": "sw_fillet",
+      "command": "IFeatureManager.FeatureFillet3",
+      "ui_name": "Fillet",
+      "cadforge_op": "fillet",
+      "category": "solid_modeling",
+      "where_to_use": ["part"],
+      "usage_hit_rate_pct": 28.0,
+      "syntax_vba": "swFeatMgr.FeatureFillet3(Options, R1, Ftyp, OverflowType, Radii, SetBackDistances, PointArray, PointRadiusArray, PointDist2Array, Features, EdgeArray, VertexArray, LoopArray, FaceArray)",
+      "syntax_json": "{\"op\":\"fillet\",\"radius\":2.0}",
+      "description": "Rounds sharp edges of a 3D solid body with a constant radius."
+    },
+    {
+      "id": "sw_chamfer",
+      "command": "IFeatureManager.InsertFeatureChamfer",
+      "ui_name": "Chamfer",
+      "cadforge_op": "chamfer",
+      "category": "solid_modeling",
+      "where_to_use": ["part"],
+      "usage_hit_rate_pct": 19.5,
+      "syntax_vba": "swFeatMgr.InsertFeatureChamfer(Options, ChamferType, Width, Angle, OtherDist, VertexChamDist1, VertexChamDist2, VertexChamDist3)",
+      "syntax_json": "{\"op\":\"chamfer\",\"distance\":1.5,\"angle\":45.0}",
+      "description": "Bevels sharp edges or vertices of a 3D solid by distance and angle."
+    },
+    {
+      "id": "sw_hole_pattern",
+      "command": "IFeatureManager.FeatureLinearPattern4",
+      "ui_name": "Hole Pattern / Linear Pattern",
+      "cadforge_op": "hole_pattern",
+      "category": "solid_modeling",
+      "where_to_use": ["part", "assembly"],
+      "usage_hit_rate_pct": 16.0,
+      "syntax_vba": "swFeatMgr.FeatureLinearPattern4(Num1, Spacing1, Num2, Spacing2, FlipDir1, FlipDir2, DName1, DName2, GeometryPattern, VaryInstance, HasSeedFeature, ...)",
+      "syntax_json": "{\"op\":\"hole_pattern\",\"diameter\":6.0,\"through\":true,\"positions\":[[12,10,0],[48,10,0]],\"axis\":[0,0,1]}",
+      "description": "Creates multiple identical holes or features arranged at specified coordinates or linear spacing."
+    },
+    {
+      "id": "sw_revolve",
+      "command": "IFeatureManager.FeatureRevolve2",
+      "ui_name": "Revolved Boss/Base",
+      "cadforge_op": "revolve",
+      "category": "solid_modeling",
+      "where_to_use": ["part"],
+      "usage_hit_rate_pct": 14.0,
+      "syntax_vba": "swFeatMgr.FeatureRevolve2(SingleDir, IsSolid, IsThin, IsCut, ReverseDir, BothDirectionUpToSameEntity, Dir1Type, Dir2Type, Dir1Angle, Dir2Angle, OffsetReverse1, OffsetReverse2, OffsetDistance1, OffsetDistance2, ThinType, ThinThickness1, ThinThickness2, Merge, UseFeatScope, UseAutoSelect)",
+      "syntax_json": "{\"op\":\"revolve\",\"profile\":{\"shape\":\"polygon\",\"points\":[[10,0,0],[25,0,0],[25,30,0],[10,30,0]]},\"angle\":360.0,\"axis\":[0,0,1],\"origin\":[0,0,0]}",
+      "description": "Revolves a 2D profile around an axis of revolution (essential for shafts, bearings, pulleys, and flanges)."
+    },
+    {
+      "id": "sw_mirror",
+      "command": "IFeatureManager.InsertMirrorFeature2",
+      "ui_name": "Mirror Feature",
+      "cadforge_op": "mirror",
+      "category": "solid_modeling",
+      "where_to_use": ["part", "assembly"],
+      "usage_hit_rate_pct": 10.5,
+      "syntax_vba": "swFeatMgr.InsertMirrorFeature2(BOnlySurface, BGeometryPattern, BMerge, BPropagateVisual, KnitSurface)",
+      "syntax_json": "{\"op\":\"mirror\",\"plane\":\"Front Plane\"}",
+      "description": "Mirrors selected features or bodies across a reference plane or planar face."
+    },
+    {
+      "id": "sw_sheet_metal_base",
+      "command": "IFeatureManager.InsertSheetMetalBaseFlange2",
+      "ui_name": "Sheet Metal Base Flange/Tab",
+      "cadforge_op": "sheet_metal_flange",
+      "category": "sheet_metal",
+      "where_to_use": ["part", "sheet_metal"],
+      "usage_hit_rate_pct": 8.5,
+      "syntax_vba": "swFeatMgr.InsertSheetMetalBaseFlange2(Thickness, ThickenDir, Radius, ExtrudeDist, ReverseDir, UseGaugeTable, GaugeTableFile, GaugeNumber, KFactor, AutoRelief, ReliefType, ReliefWidth, ReliefDepth, ReliefRatio, UseDefaultBendAllowance, BendAllowance, UseDefaultBendRelief)",
+      "syntax_json": "{\"op\":\"sheet_metal_flange\",\"profile\":{\"shape\":\"polygon\",\"points\":[[0,0,0],[80,0,0],[80,50,0],[0,50,0]]},\"thickness\":2.0,\"bend_radius\":1.5,\"distance\":25.0}",
+      "description": "Creates a sheet metal base flange from a sketch with specified sheet thickness, bend radius, and K-factor."
+    },
+    {
+      "id": "sw_equation_add",
+      "command": "IEquationMgr.Add2",
+      "ui_name": "Equations & Global Variables",
+      "cadforge_op": "equation",
+      "category": "equations",
+      "where_to_use": ["part", "assembly"],
+      "usage_hit_rate_pct": 6.5,
+      "syntax_vba": "swEqnMgr.Add2(Index, Equation, Solve)",
+      "syntax_json": "{\"op\":\"equation\",\"name\":\"wall_thickness\",\"expression\":\"\\\"D1@Sketch1\\\" / 4\"}",
+      "description": "Defines parametric global variables and mathematical equations linking sketch and feature dimensions."
+    },
+    {
+      "id": "sw_assembly_mate",
+      "command": "IAssemblyDoc.AddMate5",
+      "ui_name": "Assembly Mate (Concentric / Coincident)",
+      "cadforge_op": "assembly_mate",
+      "category": "assembly",
+      "where_to_use": ["assembly"],
+      "usage_hit_rate_pct": 12.0,
+      "syntax_vba": "swAssy.AddMate5(MateTypeFromEnum, AlignFromEnum, Flip, Distance, DistanceAbsUpperLimit, DistanceAbsLowerLimit, GearRatioNumerator, GearRatioDenominator, Angle, AngleAbsUpperLimit, AngleAbsLowerLimit, ForPositioningOnly, LockRotation, WidthMateOption, ErrorStatus)",
+      "syntax_json": "{\"op\":\"assembly_mate\",\"mate_type\":\"concentric\",\"entities\":[\"Face1\",\"Face2\"]}",
+      "description": "Constrains two components together in an assembly (Coincident=0, Concentric=1, Distance=5)."
+    }
+  ]
+}

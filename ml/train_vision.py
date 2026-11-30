@@ -36,12 +36,25 @@ DEFAULT_MODEL = (
     else "Qwen/Qwen3-VL-4B-Instruct"
 )
 
-# The instruction is fixed so the model learns one job: picture(s) -> program.
-INSTRUCTION = (
+INSTRUCTION_BASE = (
     "You are shown one or more views of a mechanical part. "
     "Write the CAD operations that build it, as a single JSON object with keys "
     "version, units and ops. Reply with the JSON only."
 )
+
+
+def build_instruction(model_dir=None):
+    try:
+        from sw_command_lookup import build_primer
+        primer = build_primer(model_dir)
+        if primer:
+            return INSTRUCTION_BASE + "\n\n" + primer
+    except Exception:
+        pass
+    return INSTRUCTION_BASE
+
+
+INSTRUCTION = build_instruction(DEFAULT_MODEL)
 
 
 def log(message):
@@ -131,7 +144,7 @@ def main():
     max_len = int(os.environ.get("CADFORGE_MAXLEN", "1024"))
     batch = int(os.environ.get("CADFORGE_BATCH", "1"))
     grad_accum = int(os.environ.get("CADFORGE_GRAD_ACCUM", "16"))
-    lora_r = int(os.environ.get("CADFORGE_LORA_R", "16"))
+    lora_r = int(os.environ.get("CADFORGE_LORA_R", "32"))
 
     try:
         import torch
@@ -241,7 +254,10 @@ def main():
         lora_dropout=0.05,
         bias="none",
         task_type="CAUSAL_LM",
-        target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
+        target_modules=[
+            "q_proj", "k_proj", "v_proj", "o_proj",
+            "gate_proj", "up_proj", "down_proj",
+        ],
     )
     model = get_peft_model(model, lora)
     model.print_trainable_parameters()
@@ -412,6 +428,14 @@ def main():
     adapter_dir = out_dir / "adapter"
     model.save_pretrained(str(adapter_dir))
     processor.save_pretrained(str(adapter_dir))
+    try:
+        import shutil
+        from sw_command_lookup import find_db_path
+        db_src = find_db_path(model_id)
+        if db_src and db_src.is_file():
+            shutil.copy2(db_src, adapter_dir / "sw_commands_db.json")
+    except Exception:
+        pass
     log(f"adapter written to {adapter_dir}")
 
     report = {

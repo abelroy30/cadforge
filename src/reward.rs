@@ -334,7 +334,10 @@ pub fn evaluate(program: &Program, target: &Target, rewards: &[Reward]) -> Verdi
                         Some(*diameter)
                     }
                     Some(Op::Fillet { radius }) => Some(*radius),
-                    None => None,
+                    Some(Op::Chamfer { distance, .. }) => Some(*distance),
+                    Some(Op::Revolve { angle, .. }) => Some(*angle),
+                    Some(Op::SheetMetalFlange { thickness, .. }) => Some(*thickness),
+                    Some(Op::Mirror { .. }) | Some(Op::Equation { .. }) | Some(Op::SaveAs { .. }) | None => None,
                 };
                 let got = match got {
                     Some(v) => v,

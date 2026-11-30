@@ -28,11 +28,25 @@ import json
 import os
 import sys
 
-INSTRUCTION = (
+INSTRUCTION_BASE = (
     "You are shown one or more views of a mechanical part. "
     "Write the CAD operations that build it, as a single JSON object with keys "
     "version, units and ops. Reply with the JSON only."
 )
+
+
+def get_instruction(model_dir=None):
+    try:
+        from sw_command_lookup import build_primer
+        primer = build_primer(model_dir)
+        if primer:
+            return INSTRUCTION_BASE + "\n\n" + primer
+    except Exception:
+        pass
+    return INSTRUCTION_BASE
+
+
+INSTRUCTION = get_instruction()
 
 
 def log(message):

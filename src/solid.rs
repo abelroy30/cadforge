@@ -260,6 +260,30 @@ pub fn evaluate(program: &Program) -> Result<Rebuild, String> {
                     "op {n}: the native engine cannot fillet; FreeCAD can. The rest of the shape is complete."
                 ));
             }
+            Op::SheetMetalFlange { profile, thickness, .. } => {
+                if let Profile::Polygon { points } = profile {
+                    let dir = [0.0, 0.0, 1.0];
+                    let top: Vec<V3> = points.iter().map(|p| add(*p, scale(dir, *thickness))).collect();
+                    solid.faces.push(Face::Planar { points: points.clone() });
+                    solid.faces.push(Face::Planar { points: top });
+                    for w in 0..points.len() {
+                        let a = points[w];
+                        let b = points[(w + 1) % points.len()];
+                        solid.faces.push(Face::Planar {
+                            points: vec![a, b, add(b, scale(dir, *thickness)), add(a, scale(dir, *thickness))],
+                        });
+                    }
+                    ops_applied += 1;
+                }
+            }
+            Op::Revolve { .. } | Op::Chamfer { .. } | Op::Mirror { .. } => {
+                warnings.push(format!(
+                    "op {n}: use FreeCAD or SolidWorks macro for revolve/chamfer/mirror."
+                ));
+            }
+            Op::Equation { .. } | Op::SaveAs { .. } => {
+                ops_applied += 1;
+            }
         }
     }
     Ok(Rebuild {

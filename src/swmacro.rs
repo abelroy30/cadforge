@@ -14,6 +14,12 @@ fn label(op: &Op) -> &'static str {
         Op::Hole { .. } => "Cut-Extrude (Hole)",
         Op::HolePattern { .. } => "Cut-Extrude (Hole Pattern)",
         Op::Fillet { .. } => "Fillet",
+        Op::Revolve { .. } => "Boss-Revolve",
+        Op::Chamfer { .. } => "Chamfer",
+        Op::Mirror { .. } => "Mirror",
+        Op::SheetMetalFlange { .. } => "Sheet-Metal Base Flange",
+        Op::Equation { .. } => "Equation / Global Variable",
+        Op::SaveAs { .. } => "Save / Export (SaveAs3)",
     }
 }
 
@@ -147,6 +153,79 @@ pub fn script(program: &Program) -> Result<String, String> {
                 s.push_str(&format!(
                     "    swFeatMgr.FeatureFillet3 195, {:.6}, 0, 0, 0, 0, 0, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing\n\n",
                     m(*radius)
+                ));
+            }
+            Op::Revolve {
+                profile, angle, ..
+            } => {
+                s.push_str("    boolstatus = swModel.Extension.SelectByID2(\"Front Plane\", \"PLANE\", 0, 0, 0, False, 0, Nothing, 0)\n");
+                s.push_str("    swSketchMgr.InsertSketch True\n");
+                if let Profile::Polygon { points } = profile {
+                    for idx in 0..points.len() {
+                        let a = points[idx];
+                        let b = points[(idx + 1) % points.len()];
+                        s.push_str(&format!(
+                            "    swSketchMgr.CreateLine {:.6}, {:.6}, {:.6}, {:.6}, {:.6}, {:.6}\n",
+                            m(a[0]), m(a[1]), m(a[2]), m(b[0]), m(b[1]), m(b[2])
+                        ));
+                    }
+                }
+                s.push_str("    swSketchMgr.CreateCenterLine 0, 0, 0, 0, 0.1, 0\n");
+                s.push_str("    swSketchMgr.InsertSketch True\n");
+                let rad = angle.to_radians();
+                s.push_str(&format!(
+                    "    swFeatMgr.FeatureRevolve2 True, True, False, False, False, False, 0, 0, {rad:.6}, 0, False, False, 0, 0, 0, 0, 0, True, True, True\n\n"
+                ));
+            }
+            Op::Chamfer { distance, angle } => {
+                let rad = angle.to_radians();
+                s.push_str(&format!(
+                    "    swFeatMgr.InsertFeatureChamfer 4, 1, {:.6}, {rad:.6}, 0, 0, 0, 0\n\n",
+                    m(*distance)
+                ));
+            }
+            Op::Mirror { plane } => {
+                s.push_str(&format!(
+                    "    boolstatus = swModel.Extension.SelectByID2(\"{plane}\", \"PLANE\", 0, 0, 0, False, 0, Nothing, 0)\n"
+                ));
+                s.push_str("    swFeatMgr.InsertMirrorFeature2 False, False, True, False, 0\n\n");
+            }
+            Op::SheetMetalFlange {
+                profile,
+                thickness,
+                bend_radius,
+                distance,
+            } => {
+                s.push_str("    boolstatus = swModel.Extension.SelectByID2(\"Top Plane\", \"PLANE\", 0, 0, 0, False, 0, Nothing, 0)\n");
+                s.push_str("    swSketchMgr.InsertSketch True\n");
+                if let Profile::Polygon { points } = profile {
+                    for idx in 0..points.len() {
+                        let a = points[idx];
+                        let b = points[(idx + 1) % points.len()];
+                        s.push_str(&format!(
+                            "    swSketchMgr.CreateLine {:.6}, {:.6}, {:.6}, {:.6}, {:.6}, {:.6}\n",
+                            m(a[0]), m(a[1]), m(a[2]), m(b[0]), m(b[1]), m(b[2])
+                        ));
+                    }
+                }
+                s.push_str("    swSketchMgr.InsertSketch True\n");
+                s.push_str(&format!(
+                    "    swFeatMgr.InsertSheetMetalBaseFlange2 {:.6}, False, {:.6}, {:.6}, False, False, \"\", 0, 0.5, Nothing, 0, 0, 0, 0.5, False, 0, False\n\n",
+                    m(*thickness), m(*bend_radius), m(*distance)
+                ));
+            }
+            Op::Equation { name, expression } => {
+                s.push_str("    Dim swEqnMgr As SldWorks.EquationMgr\n");
+                s.push_str("    Set swEqnMgr = swModel.GetEquationMgr()\n");
+                let escaped_expr = expression.replace('"', "\"\"");
+                s.push_str(&format!(
+                    "    swEqnMgr.Add2 -1, \"\"\"{name}\"\" = {escaped_expr}\", True\n\n"
+                ));
+            }
+            Op::SaveAs { path, .. } => {
+                s.push_str("    Dim nErrors As Long, nWarnings As Long\n");
+                s.push_str(&format!(
+                    "    swModel.Extension.SaveAs3 \"{path}\", 0, 1, Nothing, nErrors, nWarnings\n\n"
                 ));
             }
         }

@@ -55,6 +55,49 @@ pub enum Op {
     },
     /// Round an edge. The native engine reports this as unsupported.
     Fillet { radius: f64 },
+    /// Revolve a closed profile around an axis (shafts, bearings, flanges).
+    Revolve {
+        profile: Profile,
+        #[serde(default = "full_rev_default")]
+        angle: f64,
+        #[serde(default = "up_default")]
+        axis: [f64; 3],
+        #[serde(default)]
+        origin: [f64; 3],
+    },
+    /// Bevel sharp edges by distance and angle.
+    Chamfer {
+        distance: f64,
+        #[serde(default = "chamfer_angle_default")]
+        angle: f64,
+    },
+    /// Mirror features or body across a reference plane.
+    Mirror { plane: String },
+    /// Sheet metal base flange with thickness and bend radius.
+    SheetMetalFlange {
+        profile: Profile,
+        thickness: f64,
+        #[serde(default = "bend_radius_default")]
+        bend_radius: f64,
+        #[serde(default)]
+        distance: f64,
+    },
+    /// Parametric equation / global variable (`IEquationMgr::Add2`).
+    Equation { name: String, expression: String },
+    /// Save or export the finished model (`IModelDocExtension::SaveAs3`).
+    SaveAs { format: String, path: String },
+}
+
+fn full_rev_default() -> f64 {
+    360.0
+}
+
+fn chamfer_angle_default() -> f64 {
+    45.0
+}
+
+fn bend_radius_default() -> f64 {
+    1.5
 }
 
 fn up_default() -> [f64; 3] {
@@ -139,6 +182,42 @@ impl Program {
                         return Err(format!("op {n}: fillet radius must be positive"));
                     }
                 }
+                Op::Revolve { angle, .. } => {
+                    if !(angle.is_finite() && *angle > 0.0 && *angle <= 360.0) {
+                        return Err(format!("op {n}: revolve angle must be in (0, 360]"));
+                    }
+                }
+                Op::Chamfer { distance, angle } => {
+                    if !(distance.is_finite() && *distance > 0.0) {
+                        return Err(format!("op {n}: chamfer distance must be positive"));
+                    }
+                    if !(angle.is_finite() && *angle > 0.0 && *angle < 90.0) {
+                        return Err(format!("op {n}: chamfer angle must be in (0, 90)"));
+                    }
+                }
+                Op::Mirror { plane } => {
+                    if plane.trim().is_empty() {
+                        return Err(format!("op {n}: mirror needs a plane name"));
+                    }
+                }
+                Op::SheetMetalFlange { thickness, bend_radius, .. } => {
+                    if !(thickness.is_finite() && *thickness > 0.0) {
+                        return Err(format!("op {n}: sheet metal thickness must be positive"));
+                    }
+                    if !(bend_radius.is_finite() && *bend_radius >= 0.0) {
+                        return Err(format!("op {n}: bend radius must be non-negative"));
+                    }
+                }
+                Op::Equation { name, expression } => {
+                    if name.trim().is_empty() || expression.trim().is_empty() {
+                        return Err(format!("op {n}: equation needs name and expression"));
+                    }
+                }
+                Op::SaveAs { path, .. } => {
+                    if path.trim().is_empty() {
+                        return Err(format!("op {n}: save_as needs an output path"));
+                    }
+                }
             }
         }
         Ok(())
@@ -153,6 +232,12 @@ impl Program {
                 Op::Hole { .. } => "hole",
                 Op::HolePattern { .. } => "hole_pattern",
                 Op::Fillet { .. } => "fillet",
+                Op::Revolve { .. } => "revolve",
+                Op::Chamfer { .. } => "chamfer",
+                Op::Mirror { .. } => "mirror",
+                Op::SheetMetalFlange { .. } => "sheet_metal_flange",
+                Op::Equation { .. } => "equation",
+                Op::SaveAs { .. } => "save_as",
             })
             .collect()
     }

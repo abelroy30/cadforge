@@ -62,6 +62,12 @@ fn label(op: &Op) -> &'static str {
         Op::Hole { .. } => "hole",
         Op::HolePattern { .. } => "hole pattern",
         Op::Fillet { .. } => "fillet",
+        Op::Revolve { .. } => "revolve",
+        Op::Chamfer { .. } => "chamfer",
+        Op::Mirror { .. } => "mirror",
+        Op::SheetMetalFlange { .. } => "sheet metal flange",
+        Op::Equation { .. } => "equation",
+        Op::SaveAs { .. } => "save_as",
     }
 }
 
@@ -170,6 +176,69 @@ pub fn script(program: &Program, out_dir: &Path) -> Result<String, String> {
                     "shape = shape.makeFillet({:.6}, shape.Edges)\n\n",
                     radius
                 ));
+            }
+            Op::Revolve {
+                profile,
+                angle,
+                axis,
+                origin,
+            } => {
+                if let Profile::Polygon { points } = profile {
+                    let pts: Vec<String> = points.iter().map(tup).collect();
+                    let mut closed = pts.clone();
+                    if let Some(first) = pts.first() {
+                        closed.push(first.clone());
+                    }
+                    s.push_str(&format!("_wire = Part.makePolygon([{}])\n", closed.join(", ")));
+                    s.push_str(&format!(
+                        "_solid = Part.Face(_wire).revolve(FreeCAD.Vector{}, FreeCAD.Vector{}, {:.6})\n",
+                        tup(origin),
+                        tup(axis),
+                        angle
+                    ));
+                    s.push_str("shape = _solid if shape is None else shape.fuse(_solid)\n\n");
+                }
+            }
+            Op::Chamfer { distance, .. } => {
+                s.push_str(&format!(
+                    "shape = shape.makeChamfer({:.6}, shape.Edges)\n\n",
+                    distance
+                ));
+            }
+            Op::Mirror { plane } => {
+                let normal = if plane.to_lowercase().contains("front") {
+                    "(0, 1, 0)"
+                } else if plane.to_lowercase().contains("right") {
+                    "(1, 0, 0)"
+                } else {
+                    "(0, 0, 1)"
+                };
+                s.push_str(&format!(
+                    "_mir = shape.mirror(FreeCAD.Vector(0, 0, 0), FreeCAD.Vector{normal})\nshape = shape.fuse(_mir)\n\n"
+                ));
+            }
+            Op::SheetMetalFlange {
+                profile, thickness, ..
+            } => {
+                if let Profile::Polygon { points } = profile {
+                    let pts: Vec<String> = points.iter().map(tup).collect();
+                    let mut closed = pts.clone();
+                    if let Some(first) = pts.first() {
+                        closed.push(first.clone());
+                    }
+                    s.push_str(&format!("_wire = Part.makePolygon([{}])\n", closed.join(", ")));
+                    s.push_str(&format!(
+                        "_solid = Part.Face(_wire).extrude(FreeCAD.Vector(0, 0, {:.6}))\n",
+                        thickness
+                    ));
+                    s.push_str("shape = _solid if shape is None else shape.fuse(_solid)\n\n");
+                }
+            }
+            Op::Equation { name, expression } => {
+                s.push_str(&format!("# equation: {name} = {expression}\n\n"));
+            }
+            Op::SaveAs { format, path } => {
+                s.push_str(&format!("# save_as ({format}): {path}\n\n"));
             }
         }
     }
