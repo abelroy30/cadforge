@@ -128,11 +128,11 @@ def main():
     adapter = os.environ.get("CADFORGE_ADAPTER") or str(
         __import__("pathlib").Path("data") / "runs" / "adapter"
     )
-    model_id = os.environ.get("CADFORGE_MODEL", "Qwen/Qwen2-VL-2B-Instruct")
+    model_id = os.environ.get("CADFORGE_MODEL", "Qwen/Qwen3-VL-4B-Instruct")
     if not os.path.isdir(model_id):
-        # If CadForge passed an internal UUID (e.g. e5ea0e71-5dc1-440b-b8cc-1077d2e44e0d), map to local model
+        # If CadForge passed an internal UUID, map to Qwen3-VL-4B-Instruct
         if len(model_id.split("-")) == 5 or "/" not in model_id:
-            model_id = "Qwen/Qwen2-VL-2B-Instruct"
+            model_id = "Qwen/Qwen3-VL-4B-Instruct"
         for candidate in [
             os.path.join("models", "qwen3-vl-4b"),
             os.path.join("..", "models", "qwen3-vl-4b"),

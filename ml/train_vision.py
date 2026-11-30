@@ -30,7 +30,7 @@ import os
 import sys
 from pathlib import Path
 
-DEFAULT_MODEL = "Qwen/Qwen2-VL-2B-Instruct"
+DEFAULT_MODEL = "Qwen/Qwen3-VL-4B-Instruct"
 
 # The instruction is fixed so the model learns one job: picture(s) -> program.
 INSTRUCTION = (
@@ -206,23 +206,11 @@ def main():
         bnb_4bit_compute_dtype=torch.bfloat16,
         bnb_4bit_use_double_quant=True,
     )
-    try:
-        processor = AutoProcessor.from_pretrained(model_id)
-        model = AutoModelForImageTextToText.from_pretrained(
-            model_id, quantization_config=quant, device_map="auto",
-            attn_implementation="sdpa"
-        )
-    except Exception as exc:
-        if model_id != DEFAULT_MODEL:
-            log(f"could not load {model_id} ({exc}), falling back to {DEFAULT_MODEL}")
-            model_id = DEFAULT_MODEL
-            processor = AutoProcessor.from_pretrained(model_id)
-            model = AutoModelForImageTextToText.from_pretrained(
-                model_id, quantization_config=quant, device_map="auto",
-                attn_implementation="sdpa"
-            )
-        else:
-            raise
+    processor = AutoProcessor.from_pretrained(model_id)
+    model = AutoModelForImageTextToText.from_pretrained(
+        model_id, quantization_config=quant, device_map="auto",
+        attn_implementation="sdpa"
+    )
     model = prepare_model_for_kbit_training(model)
 
     # Adapters only: the base weights are frozen, which is the whole reason a
