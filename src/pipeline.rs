@@ -346,6 +346,7 @@ async fn external_run(app: Arc<App>, run_id: String, cmd: String) {
         .env("CADFORGE_DATASET", &dataset_file)
         .env("CADFORGE_OUT", &out_dir)
         .env("CADFORGE_DATA", &app.root)
+        .env("PYTHONUNBUFFERED", "1")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn();

@@ -330,7 +330,7 @@ function renderRuns() {
       dep.addEventListener("click", (e) => { e.stopPropagation(); deployRun(r.id); });
       row.append(dep);
     }
-    row.addEventListener("click", () => { activeRunId = r.id; renderRuns(); showRun(r); });
+    row.addEventListener("click", () => { activeRunId = r.id; renderRuns(); showRun(r); loadRunHistory(r.id); });
     return row;
   });
   section(list, rows, "No runs yet.");
@@ -1438,6 +1438,30 @@ async function renderSystem() {
 }
 
 /* ------------------------------------------------------------- run console */
+
+async function loadRunHistory(runId) {
+  try {
+    const h = await api("/api/runs/" + runId + "/history");
+    if (activeRunId !== runId) return;
+    if (h.history && h.history.length) {
+      const merged = Object.assign({}, h.run || {}, { curve: h.history });
+      renderCurve(merged);
+    }
+    const parts = [];
+    if (h.report && h.report.held_out_loss != null) parts.push("eval_loss=" + Number(h.report.held_out_loss).toFixed(4));
+    if (h.report && h.report.op_guess_acc != null) parts.push("op_acc=" + h.report.op_guess_acc + "%");
+    if (h.report && h.report.json_valid_pct != null) parts.push("json_valid=" + h.report.json_valid_pct + "%");
+    if (h.checkpoints && h.checkpoints.length) parts.push("checkpoints=" + h.checkpoints.length + " (" + h.checkpoints[h.checkpoints.length - 1] + ")");
+    if (h.has_tensorboard) parts.push("TensorBoard ready");
+    if (parts.length) {
+      const note = $("#run-note");
+      if (note) {
+        note.textContent = (h.run && h.run.note ? h.run.note + " | " : "") + parts.join(" · ");
+        note.className = "verdict-line ok";
+      }
+    }
+  } catch (_) {}
+}
 
 function showRun(run) {
   $("#run-pill").textContent = run.status;

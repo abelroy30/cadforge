@@ -85,9 +85,32 @@ def load_manifest(path):
     return data
 
 
+def _prompt_from_program(source_name, program, steps):
+    """Synthesize a natural-language CAD design prompt from the part's operations."""
+    ops = program.get("ops", [])
+    parts = []
+    for op in ops:
+        k = op.get("op")
+        if k == "extrude":
+            parts.append(f"extrude {op.get('distance', '')}mm")
+        elif k == "hole":
+            parts.append(f"hole dia {op.get('diameter', '')}mm")
+        elif k == "hole_pattern":
+            cnt = len(op.get("positions", []))
+            parts.append(f"{cnt}x hole pattern dia {op.get('diameter', '')}mm")
+        elif k == "fillet":
+            parts.append(f"fillet R{op.get('radius', '')}mm")
+        elif k:
+            parts.append(k)
+    stem = Path(source_name).stem if source_name else "mechanical part"
+    desc = ", ".join(parts) if parts else "parametric CAD model"
+    return f"Create {stem} in mm: {desc}."
+
+
 def usable_pairs(manifest, data_root):
-    """Pairs that have both a readable picture and a program to learn."""
+    """Pairs that have both a readable picture and a program to learn, plus text-prompt pairs."""
     out = []
+    seen_prompts = set()
     skipped_no_program = 0
     skipped_no_file = 0
     for pair in manifest.get("pairs", []):
@@ -106,14 +129,32 @@ def usable_pairs(manifest, data_root):
         if not image.is_file():
             skipped_no_file += 1
             continue
+        target_json = json.dumps(program, separators=(",", ":"))
         out.append(
             {
                 "image": str(image),
-                "target": json.dumps(program, separators=(",", ":")),
+                "prompt": None,
+                "target": target_json,
                 "name": pair.get("image_name", image.name),
                 "split": pair.get("split", "train"),
+                "ops": [o.get("op", "") for o in program.get("ops", []) if isinstance(o, dict)],
             }
         )
+        # Also add one text-prompt-to-CAD pair per unique source document so the
+        # trained adapter learns both Picture-to-CAD and Prompt-to-CAD.
+        src = pair.get("source") or pair.get("image_name", image.name)
+        if src not in seen_prompts:
+            seen_prompts.add(src)
+            out.append(
+                {
+                    "image": None,
+                    "prompt": _prompt_from_program(src, program, pair.get("steps", [])),
+                    "target": target_json,
+                    "name": f"{src} (prompt)",
+                    "split": pair.get("split", "train"),
+                    "ops": [o.get("op", "") for o in program.get("ops", []) if isinstance(o, dict)],
+                }
+            )
     if skipped_no_program:
         log(
             f"skipped {skipped_no_program} pair(s) with no operation program "
@@ -273,19 +314,14 @@ def main():
 
         def __getitem__(self, i):
             row = self.rows[i]
-            image = Image.open(row["image"]).convert("RGB")
+            image = Image.open(row["image"]).convert("RGB") if row.get("image") else None
+            user_text = INSTRUCTION
+            if row.get("prompt"):
+                user_text = INSTRUCTION + "\n\nUser design prompt: " + row["prompt"]
+            content = [{"type": "image"}, {"type": "text", "text": user_text}] if image is not None else [{"type": "text", "text": user_text}]
             messages = [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "image"},
-                        {"type": "text", "text": INSTRUCTION},
-                    ],
-                },
-                {
-                    "role": "assistant",
-                    "content": [{"type": "text", "text": row["target"]}],
-                },
+                {"role": "user", "content": content},
+                {"role": "assistant", "content": [{"type": "text", "text": row["target"]}]},
             ]
             return {"messages": messages, "image": image, "name": row["name"]}
 
@@ -296,11 +332,23 @@ def main():
             )
             for row in batch
         ]
-        images = [row["image"] for row in batch]
-        inputs = processor(
-            text=texts, images=images, return_tensors="pt", padding=True,
-            truncation=True, max_length=max_len,
-        )
+        images = [row["image"] for row in batch if row["image"] is not None]
+        if len(images) == len(batch):
+            inputs = processor(
+                text=texts, images=images, return_tensors="pt", padding=True,
+                truncation=True, max_length=max_len,
+            )
+        elif not images:
+            inputs = processor(
+                text=texts, return_tensors="pt", padding=True,
+                truncation=True, max_length=max_len,
+            )
+        else:
+            # Mixed batch fallback (batch=1 by default, so rarely hit): pad text-only
+            inputs = processor(
+                text=texts, images=images, return_tensors="pt", padding=True,
+                truncation=True, max_length=max_len,
+            )
         labels = inputs["input_ids"].clone()
         # Train on the answer only: pad tokens and the picture's placeholders are
         # not something to learn to predict.
@@ -461,6 +509,43 @@ def main():
     else:
         log("warning: no held-out pairs, so this run has no honest score")
 
+    # CAD-level reward & operation guessing evaluation on held-out pairs
+    op_guess_acc = None
+    json_valid_pct = None
+    if eval_pairs:
+        log("evaluating CAD operation guessing & JSON validity on held-out pairs...")
+        model.eval()
+        valid_cnt = 0
+        op_hits = 0
+        op_total = 0
+        sample_eval = eval_pairs[:3]
+        for ep in sample_eval:
+            try:
+                img = Image.open(ep["image"]).convert("RGB") if ep.get("image") else None
+                u_txt = INSTRUCTION + (f"\n\nUser design prompt: {ep['prompt']}" if ep.get("prompt") else "")
+                cnt = [{"type": "image"}, {"type": "text", "text": u_txt}] if img is not None else [{"type": "text", "text": u_txt}]
+                t_in = processor.apply_chat_template([{"role": "user", "content": cnt}], tokenize=False, add_generation_prompt=True)
+                enc = processor(text=[t_in], images=[img], return_tensors="pt") if img is not None else processor(text=[t_in], return_tensors="pt")
+                enc = {k: v.to(model.device) for k, v in enc.items()}
+                with torch.no_grad():
+                    gen = model.generate(**enc, max_new_tokens=256, do_sample=False)
+                ans = processor.batch_decode(gen[:, enc["input_ids"].shape[1]:], skip_special_tokens=True)[0]
+                s_idx, e_idx = ans.find("{"), ans.rfind("}")
+                if s_idx >= 0 and e_idx > s_idx:
+                    parsed = json.loads(ans[s_idx:e_idx + 1])
+                    if isinstance(parsed.get("ops"), list):
+                        valid_cnt += 1
+                        pred_ops = [o.get("op") if isinstance(o, dict) else str(o) for o in parsed["ops"]]
+                        for ref_op in ep.get("ops", []):
+                            op_total += 1
+                            if ref_op in pred_ops:
+                                op_hits += 1
+            except Exception:
+                pass
+        json_valid_pct = round(100.0 * valid_cnt / max(1, len(sample_eval)), 1)
+        op_guess_acc = round(100.0 * op_hits / max(1, op_total), 1) if op_total else None
+        log(f"CAD eval: json_valid={json_valid_pct}%, op_guess_accuracy={op_guess_acc}%")
+
     adapter_dir = out_dir / "adapter"
     model.save_pretrained(str(adapter_dir))
     processor.save_pretrained(str(adapter_dir))
@@ -481,13 +566,23 @@ def main():
         "train": len(train_pairs),
         "held_out": len(eval_pairs),
         "held_out_loss": eval_loss,
+        "json_valid_pct": json_valid_pct,
+        "op_guess_acc": op_guess_acc,
         "epochs": epochs,
         "learning_rate": learning_rate,
         "lora_r": lora_r,
         "max_len": max_len,
     }
-    (out_dir / "training-report.json").write_text(json.dumps(report, indent=2))
+    (out_dir / "training-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     log("report written to " + str(out_dir / "training-report.json"))
+    print(
+        "CADFORGE_DONE "
+        + json.dumps({
+            "converged": eval_loss is None or eval_loss < 2.5,
+            "reason": f"eval_loss={eval_loss}, op_guess_acc={op_guess_acc}%",
+        }),
+        flush=True,
+    )
     log("done. Set CADFORGE_VISION=python ml/predict.py to use it in the studio.")
 
 

@@ -1491,7 +1491,7 @@ async fn launch_tensorboard(
     let runs_dir = app.root.join("runs");
     let _ = std::fs::create_dir_all(&runs_dir);
 
-    // Check if port 6006 is already listening
+    // Check if port 6006 is already listening on IPv4
     let already_up = std::net::TcpStream::connect("127.0.0.1:6006").is_ok();
     if !already_up {
         let py = std::env::var("CADFORGE_PYTHON").unwrap_or_else(|_| "python".to_string());
@@ -1503,17 +1503,25 @@ async fn launch_tensorboard(
             &runs_dir.to_string_lossy(),
             "--port",
             "6006",
-            "--host",
-            "127.0.0.1",
+            "--bind_all",
         ])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
         cmd.spawn()
             .map_err(|e| ApiError::bad_request(format!("could not launch TensorBoard: {e}")))?;
+
+        // Wait up to 8 seconds for TensorBoard to bind port 6006 so the browser
+        // does not hit ERR_CONNECTION_REFUSED when opening the tab.
+        for _ in 0..32 {
+            if std::net::TcpStream::connect("127.0.0.1:6006").is_ok() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
     }
 
     Ok(Json(serde_json::json!({
-        "url": "http://localhost:6006",
+        "url": "http://127.0.0.1:6006",
         "already_running": already_up,
         "logdir": runs_dir.to_string_lossy(),
     })))
