@@ -336,18 +336,17 @@ def main():
         if len(images) == len(batch):
             inputs = processor(
                 text=texts, images=images, return_tensors="pt", padding=True,
-                truncation=True, max_length=max_len,
+                truncation=False,
             )
         elif not images:
             inputs = processor(
                 text=texts, return_tensors="pt", padding=True,
-                truncation=True, max_length=max_len,
+                truncation=True, max_length=max(max_len, 2048),
             )
         else:
-            # Mixed batch fallback (batch=1 by default, so rarely hit): pad text-only
             inputs = processor(
                 text=texts, images=images, return_tensors="pt", padding=True,
-                truncation=True, max_length=max_len,
+                truncation=False,
             )
         labels = inputs["input_ids"].clone()
         # Train on the answer only: pad tokens and the picture's placeholders are
@@ -386,14 +385,22 @@ def main():
         optim="adamw_bnb_8bit" if torch.cuda.is_available() else "adamw_torch",
         gradient_checkpointing=True,
         logging_steps=1,
-        logging_dir=str(tb_dir) if has_tb else None,
         save_strategy="steps",
         save_steps=save_steps,
         save_total_limit=3,
-        report_to=["tensorboard"] if has_tb else [],
+        report_to=[],
         remove_unused_columns=False,
         dataloader_pin_memory=torch.cuda.is_available(),
     )
+
+    tb_writer = None
+    if has_tb:
+        try:
+            from torch.utils.tensorboard import SummaryWriter
+            tb_dir.mkdir(parents=True, exist_ok=True)
+            tb_writer = SummaryWriter(log_dir=str(tb_dir))
+        except Exception:
+            tb_writer = None
 
     class CadForgeProgressCallback(TrainerCallback):
         """Stream live step metrics to the studio UI and persist history.jsonl."""
@@ -428,6 +435,11 @@ def main():
                 "at": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
             }
             print("CADFORGE_STEP " + json.dumps(step_payload), flush=True)
+            if tb_writer is not None:
+                tb_writer.add_scalar("cadforge/loss", loss, int(state.global_step))
+                tb_writer.add_scalar("cadforge/reward", reward, int(state.global_step))
+                tb_writer.add_scalar("cadforge/mean_reward", mean_r, int(state.global_step))
+                tb_writer.flush()
             try:
                 with open(history_file, "a", encoding="utf-8") as hf:
                     hf.write(json.dumps(step_payload) + "\n")
@@ -545,6 +557,13 @@ def main():
         json_valid_pct = round(100.0 * valid_cnt / max(1, len(sample_eval)), 1)
         op_guess_acc = round(100.0 * op_hits / max(1, op_total), 1) if op_total else None
         log(f"CAD eval: json_valid={json_valid_pct}%, op_guess_accuracy={op_guess_acc}%")
+        if tb_writer is not None:
+            tb_writer.add_scalar("cadforge/json_valid_pct", json_valid_pct, trainer.state.global_step)
+            if op_guess_acc is not None:
+                tb_writer.add_scalar("cadforge/op_guess_acc", op_guess_acc, trainer.state.global_step)
+            tb_writer.flush()
+    if tb_writer is not None:
+        tb_writer.close()
 
     adapter_dir = out_dir / "adapter"
     model.save_pretrained(str(adapter_dir))
