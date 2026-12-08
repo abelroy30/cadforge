@@ -1098,6 +1098,10 @@ async function captureViews(mode) {
 /* ------------------------------------------------------- picture to steps */
 
 let visionReady = false;
+/* Pictures chosen for the next generation: one or several. When this list is
+   non-empty it wins over the single canvas picture - the studio uploads them
+   and hands the server their ids, so the model sees every angle at once. */
+let visionFiles = [];
 
 function setVisionStatus(text) { $("#vision-status").textContent = text; }
 
@@ -1115,12 +1119,10 @@ function setupVision() {
     e.preventDefault(); drop.classList.remove("on");
   }));
   drop.addEventListener("drop", (e) => {
-    const f = e.dataTransfer.files[0];
-    if (f) loadVisionImage(f);
+    addVisionFiles(e.dataTransfer.files);
   });
   input.addEventListener("change", (e) => {
-    const f = e.target.files[0];
-    if (f) loadVisionImage(f);
+    addVisionFiles(e.target.files);
     e.target.value = "";
   });
   function loadSample(src, name) {
@@ -1151,13 +1153,62 @@ function loadVisionImage(file) {
     drawVisionImage(img);
     URL.revokeObjectURL(url);
     visionReady = true;
-    setVisionStatus("picture ready — press Show the steps");
+    setVisionStatus("picture ready - press Show the steps");
   };
   img.onerror = () => {
     URL.revokeObjectURL(url);
     setVisionStatus("could not read that picture");
   };
   img.src = url;
+}
+
+/* Take whatever was dropped or chosen and keep the pictures, up to eight.
+   Duplicates (same name and size) are skipped, so re-dropping the same set is
+   harmless. */
+function addVisionFiles(fileList) {
+  const files = Array.from(fileList || []).filter((f) => f.type.startsWith("image/"));
+  if (!files.length) {
+    setVisionStatus("those files are not pictures");
+    return;
+  }
+  let added = 0;
+  for (const f of files) {
+    if (visionFiles.length >= 8) break;
+    if (visionFiles.some((g) => g.name === f.name && g.size === f.size)) continue;
+    visionFiles.push(f);
+    added += 1;
+  }
+  renderVisionThumbs();
+  if (added) {
+    setVisionStatus(visionFiles.length + (visionFiles.length === 1 ? " picture ready" : " pictures ready") + " - press Generate CAD steps");
+  }
+}
+
+/* A strip of small previews with a remove button each, so "several pictures"
+   is something you can see and correct before spending a generation on it. */
+function renderVisionThumbs() {
+  const strip = $("#vision-thumbs");
+  if (!strip) return;
+  strip.textContent = "";
+  strip.style.display = visionFiles.length ? "flex" : "none";
+  visionFiles.forEach((f, i) => {
+    const wrap = el("div");
+    wrap.style.cssText = "position:relative;width:64px;height:64px;flex:0 0 auto;";
+    const img = el("img");
+    img.src = URL.createObjectURL(f);
+    img.alt = f.name;
+    img.style.cssText = "width:64px;height:64px;object-fit:cover;border-radius:6px;border:1px solid #263140;display:block;";
+    const rm = el("button", "ghost mini", "x");
+    rm.title = "Remove this picture";
+    rm.style.cssText = "position:absolute;top:-6px;right:-6px;padding:0 5px;line-height:1.4;";
+    rm.addEventListener("click", () => {
+      visionFiles.splice(i, 1);
+      renderVisionThumbs();
+      if (!visionFiles.length) setVisionStatus("upload a picture or enter a prompt");
+    });
+    wrap.append(img, rm);
+    strip.append(wrap);
+  });
 }
 
 /* Letterbox the picture into the 256 x 256 canvas, keeping its aspect ratio and
@@ -1175,7 +1226,7 @@ function drawVisionImage(img) {
 async function runVision() {
   const promptEl = $("#vision-prompt");
   const promptText = promptEl ? promptEl.value.trim() : "";
-  if (!visionReady && !promptText) {
+  if (!visionFiles.length && !visionReady && !promptText) {
     setVisionStatus("upload a picture or enter a design prompt first");
     return;
   }
@@ -1189,7 +1240,27 @@ async function runVision() {
     const params = [];
     let body = null;
     const headers = {};
-    if (visionReady) {
+    if (visionFiles.length) {
+      /* Several pictures: upload each one, then hand the server their ids.
+         The studio stages them as a set and the model sees all of them. */
+      const ids = [];
+      for (const f of visionFiles) {
+        setVisionStatus("uploading " + f.name + "...");
+        const up = await fetch("/api/assets?name=" + encodeURIComponent(f.name), {
+          method: "POST",
+          headers: { "content-type": f.type || "application/octet-stream" },
+          body: f,
+        });
+        if (!up.ok) {
+          let d = up.statusText;
+          try { d = (await up.json()).error || d; } catch (_) {}
+          throw new Error("upload failed: " + d);
+        }
+        ids.push((await up.json()).id);
+      }
+      params.push("image_ids=" + encodeURIComponent(ids.join(",")));
+      lastInputMeta = visionFiles.length + (visionFiles.length === 1 ? " picture" : " pictures") + ": " + visionFiles.map((f) => f.name).join(", ");
+    } else if (visionReady) {
       const c = $("#vision-canvas");
       body = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
       params.push("w=" + c.width, "h=" + c.height);
@@ -1402,11 +1473,46 @@ function renderVision(out) {
     }
   });
 
+  const btnExport = el("button", "primary mini", "Download STEP + drawings (.zip)");
+  btnExport.title = "Rebuild the part, draw a dimensioned A3 sheet, and download the STEP, STL, DXF and SVG views plus the program and macros as one zip";
+  btnExport.addEventListener("click", async () => {
+    btnExport.disabled = true;
+    btnExport.textContent = "Building bundle...";
+    try {
+      const res = await fetch("/api/export", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ program: out.program, name: "part" }),
+      });
+      if (!res.ok) {
+        let d = res.statusText;
+        try { d = (await res.json()).error || d; } catch (_) {}
+        throw new Error(d);
+      }
+      const blob = await res.blob();
+      const cd = res.headers.get("content-disposition") || "";
+      const m = cd.match(/filename="?([^";]+)"?/);
+      const a = el("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = m ? m[1] : "cadforge-export.zip";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      setReadout("export bundle downloaded: " + a.download);
+    } catch (err) {
+      box.append(el("p", "hint", "export failed: " + err.message));
+    } finally {
+      btnExport.disabled = false;
+      btnExport.textContent = "Download STEP + drawings (.zip)";
+    }
+  });
+
   const btnCmp = el("button", "ghost mini", "Compare Input / Output");
   btnCmp.title = "Open side-by-side Input vs Generated Output comparison window";
   btnCmp.addEventListener("click", () => openCompareModal("json"));
 
-  row.append(btnNative, btnFc, btnSw, btnCmp);
+  row.append(btnNative, btnFc, btnExport, btnSw, btnCmp);
   box.append(row);
 }
 

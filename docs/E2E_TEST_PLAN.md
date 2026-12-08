@@ -180,6 +180,9 @@ failed assertion. Wired into CI later (§7).
 | F5 | prompt-only path | `?prompt=…` with no image and no `CADFORGE_VISION` → 400 saying vision is required; with vision set → program returned |
 | F6 | `predict.py` contract (direct) | run `ml/predict.py` with `CADFORGE_IMAGE` + `CADFORGE_ADAPTER` pointing at the fake adapter: last stdout line is one JSON object with the `Inference` fields; no hardcoded-path fallback messages when env is set |
 | F7 | JSON salvage | vision script prints log lines then one JSON object → studio parses the **last** object (already implemented; pin it) |
+| F8 | multi-image manifest | `POST /api/predict?image_ids=<id1>,<id2>&prompt=…` with two uploaded images and a stub vision script → the script receives `CADFORGE_IMAGES` pointing at a manifest JSON whose `images` list has **both** files on disk and whose `prompt` matches; no `CADFORGE_IMAGE` is set |
+| F9 | single-image road unchanged | the canvas path (raw RGBA body + `w`/`h`) still stages `CADFORGE_IMAGE` and sets width/height; `image_ids` empty does not disturb it |
+| F10 | `predict.py` multi-image contract (direct) | run with `CADFORGE_IMAGES` manifest of N pictures: the chat content has N image blocks + one text block; with one picture it keeps the single-image shape (pin the branch in `ml/predict.py`) |
 
 ### Phase G — rebuild and verification
 
@@ -190,6 +193,24 @@ failed assertion. Wired into CI later (§7).
 | G3 | engine fallback | `engine: "freecad"` without FreeCAD installed → 200 with `ran: false` and the macro `script` returned (graceful, not an error) |
 | G4 | round trip | program from a fixture STEP (`to_program`) → rebuild native → triangles ≈ fixture triangle count (± tolerance already used by `src/score.rs` tests) |
 
+### Phase I — part + drawings export (the download contract)
+
+The end-goal arrow: program in, bundle out. `POST /api/export` runs the FreeCAD
+rebuild macro (STEP + STL), then the TechDraw macro (A3 ISO 5457 sheet without a
+title block, four views, dimensions matched to the program's own numbers), and
+zips everything. All cases need FreeCAD installed; with none, I0 applies.
+
+| ID | Test | Assertions |
+|---|---|---|
+| I0 | no FreeCAD | `freecadcmd` absent → 400 naming FreeCAD, not a crash; the UI shows the message, not a spinner forever |
+| I1 | happy path | `POST /api/export {program: <box + 2 holes + fillet>, name: "smoke"}` → 200, `content-type: application/zip`, `content-disposition: attachment; filename="cadforge-smoke.zip"` |
+| I2 | bundle contents | the zip holds `rebuilt.step`, `rebuilt.stl`, `drawing.dxf`, `view_front.svg`, `view_top.svg`, `view_right.svg`, `view_iso.svg`, `program.json`, `rebuild.py`, `draw.py` — the procedural scripts ride along, as the download contract requires |
+| I3 | the sheet is drawn | `drawing.dxf` parses and contains `DIMENSION` entities: one diameter per distinct hole size, a spacing dimension for a ≥2-position pattern, and overall extent dimensions; the template used is `A3_Landscape_ISO5457_notitleblock.svg` (no title block, per the drawing policy) |
+| I4 | the part survives | `rebuilt.step` re-imports in FreeCAD as **one valid solid** (`isValid()`, `len(Solids) == 1`) with a volume matching the program's own arithmetic (plate minus holes) |
+| I5 | asset_id road | `POST /api/export {asset_id: <a STEP asset>}` → same bundle, program read back out of the stored part (`to_program`) |
+| I6 | invalid program | empty ops / bad version → 400 from `Program::validate` before any macro runs |
+| I7 | UI contract | `app.js` calls `/api/export` (the contract test scans it); the button lives in the prediction result row, next to the two rebuild buttons |
+
 ### Phase H — UI contract (extend existing)
 
 | ID | Test | Assertions |
@@ -197,8 +218,9 @@ failed assertion. Wired into CI later (§7).
 | H1 | `tests/ui_contract.rs` (exists) | keep passing as routes are added |
 | H2 | new routes are covered | `DELETE /api/runs/{id}` called by `app.js` matches the registered route (the contract test already scans `app.js`; it passed after `8391ac9` — keep it honest) |
 
-**Total: ~30 automated cases, all runnable without a GPU, in under a minute
-apart from the cancel/hang cases (bounded by timeouts).**
+**Total: ~40 automated cases, all runnable without a GPU (Phase I needs FreeCAD,
+not a GPU), in under a minute apart from the cancel/hang cases (bounded by
+timeouts).**
 
 ---
 
@@ -261,6 +283,25 @@ what most of the tests above would catch:
    then builds the manifest — a double lock deadlocks the server. The L3 suite
    runs the real code path, so a reintroduced deadlock shows up as a hung C1
    (test harness timeouts must be finite).
+8. **freecadcmd exits 0 on a broken macro.** A macro that raises prints
+   `Exception while processing file: …` and still exits 0. Both runners
+   (`freecad::run`, `drawing::run_macro`) scan for that line; without it a
+   failed rebuild looks like a success and the bundle check is the only backstop.
+   I1–I2 pin the pair.
+9. **Nested JSON in vision answers.** The studio used to take `rfind('{')` of
+   the command's stdout — with a nested `program` object that grabs the *inner*
+   brace and every answer fails to parse. It now scans lines backwards for the
+   last line that is a whole JSON object. F7/F10 pin it.
+10. **`Inference` is strict about its informational fields.** The contract is
+    "at minimum `steps` and `program`"; `confidence`, `rectangularity`, `holes`,
+    `notes`, `source`, `width`, `height` are `#[serde(default)]` so a model that
+    omits them is still answered. A future field added without a default would
+    silently reject every model answer — F1 pins the shape.
+11. **Blanket fillets fail on holed solids.** `makeFillet(r, shape.Edges)` on a
+    plate with holes raises `StdFail_NotDone`. The macro now tries everything,
+    then straight edges only, then warns and carries on. A fillet op must never
+    kill a run. G1/I1 exercise it; the unit test in `freecad.rs` pins the
+    fallback chain.
 
 ---
 

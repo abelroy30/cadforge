@@ -72,7 +72,7 @@ keeping because they are what makes the training signal trustworthy:
 | Layer | Files | Notes |
 |---|---|---|
 | Server & options | `main.rs` | axum, opens browser, `--emit-samples`, **auto-resume of interrupted runs on boot** |
-| HTTP API | `api.rs` (1,801) | **40 routes** — the doc tables in `ARCHITECTURE.md` list ~20; missing from docs: `codegen`, `tensorboard`, `datasets/album`, `extract/solidworks(+status)`, `runs/{id}/deploy`, `runs/{id}/history`, `deployment`, `rewards(+/preview,/score)`, `sources(+/scan)`, `storage`, `work/events` |
+| HTTP API | `api.rs` (1,801) | **41 routes** — the doc tables in `ARCHITECTURE.md` list ~20; missing from docs: `codegen`, `tensorboard`, `datasets/album`, `extract/solidworks(+status)`, `runs/{id}/deploy`, `runs/{id}/history`, `deployment`, `rewards(+/preview,/score)`, `sources(+/scan)`, `storage`, `work/events`, and the new `export` (part + drawings bundle) |
 | Persistence | `model.rs` | `data/db.json`, atomic writes; `BaseModel` now carries architecture metadata (uncommitted: `architecture, quantization, dtype, context_tokens, layers, hidden_size, heads, kv_heads, vocab_size`) |
 | CAD readers | `step.rs` (1,324), `ole.rs`, `propset.rs`, `sldworks.rs`, `swhist.rs`, `stl.rs` | from-scratch ISO 10303-21 reader with B-rep → build-history inference; OLE2 compound reader; SolidWorks streams/params/references/preview |
 | Operation program | `ops.rs` | versioned `Program`; **grown to 10 op kinds**: extrude, hole, hole_pattern, fillet, **revolve, chamfer, mirror, sheet-metal-flange, equation, saveas** (docs still say 4) |
@@ -114,7 +114,7 @@ they do not know about (or say differently):
 |---|---|
 | 4 operation kinds | 10 kinds (`ops.rs`, `swmacro.rs`) |
 | Two rebuild engines | Three: native, FreeCAD, **SolidWorks VBA codegen** (`/api/codegen`) |
-| 8 documented routes | 40 routes |
+| 8 documented routes | 41 routes |
 | "The interface has never been run in a real browser" | It has — see `screenshots/`, all tabs render and work |
 | No mention of rewards panel | 5 editable rewards, weights sum to 2.7, score-preview built in |
 | No mention of GRPO loop as *the* trainer | `train_grpo.py` is the loop; SFT trainer kept alongside |

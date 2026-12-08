@@ -4,6 +4,7 @@
 
 mod api;
 mod dataset;
+mod drawing;
 mod freecad;
 mod ingest;
 mod model;

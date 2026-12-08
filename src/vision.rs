@@ -24,18 +24,27 @@ use serde::{Deserialize, Serialize};
 /// What a picture was read as, and the operations that would build it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Inference {
+    /// The studio overwrites this with the command that answered; a model is
+    /// not required to send it.
+    #[serde(default)]
     pub source: String,
+    #[serde(default)]
     pub width: usize,
+    #[serde(default)]
     pub height: usize,
     /// Prose steps, the same shape the build-history view already uses.
     pub steps: Vec<StepLine>,
     /// The machine form: what the rebuild driver executes.
     pub program: Program,
     /// How much the picture actually supports the reading, 0..1.
+    #[serde(default)]
     pub confidence: f32,
     /// Fraction of the bounding box the shape fills: 1.0 is a perfect rectangle.
+    #[serde(default)]
     pub rectangularity: f32,
+    #[serde(default)]
     pub holes: usize,
+    #[serde(default)]
     pub notes: Vec<String>,
 }
 

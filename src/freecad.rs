@@ -86,6 +86,24 @@ pub fn script(program: &Program, out_dir: &Path) -> Result<String, String> {
     s.push_str("    if depth is None:\n");
     s.push_str("        start = start - a * (length / 2.0)\n");
     s.push_str("    return shape.cut(Part.makeCylinder(radius, length, start, a))\n\n");
+    // Edge treatments are the fragile part: OCC refuses a blanket fillet or
+    // chamfer on a busy solid (hole rims included). Try everything first, then
+    // straight edges only, and if the geometry still refuses, say so and carry
+    // on - a run that stops over one radius is worse than a slightly sharp
+    // corner.
+    s.push_str("def safe_edge_op(shape, radius, kind):\n");
+    s.push_str("    for edges in (shape.Edges,\n");
+    s.push_str("                    [e for e in shape.Edges if type(e.Curve).__name__ == \"Line\"]):\n");
+    s.push_str("        if not edges:\n");
+    s.push_str("            continue\n");
+    s.push_str("        try:\n");
+    s.push_str("            if kind == \"fillet\":\n");
+    s.push_str("                return shape.makeFillet(radius, edges)\n");
+    s.push_str("            return shape.makeChamfer(radius, edges)\n");
+    s.push_str("        except Exception:\n");
+    s.push_str("            continue\n");
+    s.push_str("    print(\"cadforge: warning: %s r=%.3f skipped (geometry refused it)\" % (kind, radius))\n");
+    s.push_str("    return shape\n\n");
     s.push_str("DOC = FreeCAD.newDocument(\"cadforge\")\nshape = None\n\n");
 
     for (i, op) in program.ops.iter().enumerate() {
@@ -173,7 +191,7 @@ pub fn script(program: &Program, out_dir: &Path) -> Result<String, String> {
             }
             Op::Fillet { radius } => {
                 s.push_str(&format!(
-                    "shape = shape.makeFillet({:.6}, shape.Edges)\n\n",
+                    "shape = safe_edge_op(shape, {:.6}, \"fillet\")\n\n",
                     radius
                 ));
             }
@@ -201,7 +219,7 @@ pub fn script(program: &Program, out_dir: &Path) -> Result<String, String> {
             }
             Op::Chamfer { distance, .. } => {
                 s.push_str(&format!(
-                    "shape = shape.makeChamfer({:.6}, shape.Edges)\n\n",
+                    "shape = safe_edge_op(shape, {:.6}, \"chamfer\")\n\n",
                     distance
                 ));
             }
@@ -267,6 +285,11 @@ pub fn run(program: &Program, out_dir: &Path) -> Result<String, String> {
         .map_err(|e| format!("could not run {exe}: {e}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    // freecadcmd prints a banner and exits 0 even when the macro raised; the
+    // exception line is the only honest signal, so check for it explicitly.
+    if stdout.contains("Exception while processing") {
+        return Err(format!("FreeCAD macro failed: {}", stdout.trim()));
+    }
     if !out.status.success() {
         return Err(format!(
             "FreeCAD failed: {}",
@@ -319,6 +342,19 @@ mod tests {
         assert!(s.contains("shape = hole(shape, _p,"));
         assert!(s.contains("exportStep"));
         assert!(s.contains("exportStl"));
+    }
+
+    #[test]
+    fn edge_treatments_fall_back_instead_of_killing_the_run() {
+        let mut p = plate();
+        p.ops.push(Op::Fillet { radius: 2.0 });
+        p.ops.push(Op::Chamfer { distance: 1.0, angle: 45.0 });
+        let s = script(&p, std::path::Path::new("/tmp/cadforge-test")).unwrap();
+        assert!(s.contains("def safe_edge_op"));
+        assert!(s.contains("safe_edge_op(shape, 2.000000, \"fillet\")"));
+        assert!(s.contains("safe_edge_op(shape, 1.000000, \"chamfer\")"));
+        // The fallback chain must be present: everything, then lines only.
+        assert!(s.contains("type(e.Curve).__name__ == \"Line\""));
     }
 
     #[test]

@@ -11,9 +11,11 @@ The plan lives in `ARCHITECTURE.md`. This file is how to run it.
 file, and the dependency map) · `docs/PROJECT.md` (what it is and why) ·
 `docs/SUMMARY.md` (where it stands — verified, unverified, and what is known
 broken) · `docs/TRAINING.md` (fine-tuning on a small GPU) ·
-`docs/CODEBASE_ANALYSIS.md` (the current, verified state of the code — 40 routes,
+`docs/CODEBASE_ANALYSIS.md` (the current, verified state of the code — 41 routes,
 10 operation kinds, GRPO trainer, screenshots) · `docs/E2E_TEST_PLAN.md` (the
-automated tests that prove one full training → checkpoint → deploy loop) ·
+automated tests that prove one full training → checkpoint → deploy loop, plus
+the part + drawings export contract) · `docs/SCULTA_EVALUATION.md` (why the
+new Sculta kernel was evaluated and parked, not adopted) ·
 `docs/SIMPLIFICATION_PLAN.md`
 (the ordered plan to consolidate the pipeline).
 

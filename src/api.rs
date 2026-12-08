@@ -4,11 +4,11 @@ use crate::model::{
     now, Asset, AssetKind, BaseModel, Dataset, Db, Run, RunStatus, Source, SourceState, MAX_SOURCES,
 };
 use crate::{ingest, stl, App};
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use futures::StreamExt;
 use serde::Deserialize;
@@ -307,6 +307,42 @@ fn asset_path(app: &App, id: &str) -> Result<(std::path::PathBuf, String), ApiEr
     let db = app.db.lock().unwrap();
     let asset = db.asset(id).ok_or_else(|| ApiError::not_found("asset"))?;
     Ok((asset.bytes_path(&app.root), asset.name.clone()))
+}
+
+/// Copy the named assets into a temp directory and write the manifest the
+/// vision command reads: their images, in order, plus the prompt that came
+/// with them. Returns the manifest path and the directory to clean up after.
+fn stage_images(
+    app: &App,
+    ids: &[String],
+    prompt: Option<&str>,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), ApiError> {
+    let dir = std::env::temp_dir().join(format!("cadforge-images-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let mut images = Vec::new();
+    for (i, id) in ids.iter().enumerate() {
+        let (path, _) = asset_path(app, id)?;
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("img")
+            .to_string();
+        let dst = dir.join(format!("image-{}.{ext}", i + 1));
+        std::fs::copy(&path, &dst)
+            .map_err(|e| ApiError::bad_request(format!("could not stage {id}: {e}")))?;
+        images.push(dst.to_string_lossy().into_owned());
+    }
+    if images.is_empty() {
+        return Err(ApiError::bad_request("none of the image_ids resolved to a file"));
+    }
+    let manifest = serde_json::json!({ "images": images, "prompt": prompt.unwrap_or("") });
+    let mpath = dir.join("manifest.json");
+    std::fs::write(
+        &mpath,
+        serde_json::to_string_pretty(&manifest).unwrap_or_default(),
+    )
+    .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    Ok((mpath, dir))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -765,6 +801,11 @@ struct PredictQuery {
     asset_id: Option<String>,
     #[serde(default)]
     prompt: Option<String>,
+    /// Comma-separated asset ids: several pictures at once. The studio stages
+    /// them into a manifest the vision command reads, so one image, a set of
+    /// views, or a photo plus a reference all take the same road.
+    #[serde(default)]
+    image_ids: Option<String>,
 }
 
 /// Turn a picture into build steps.
@@ -779,9 +820,19 @@ async fn predict(
     body: Bytes,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let prompt = q.prompt.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    if body.is_empty() && prompt.is_none() {
+    let image_ids: Vec<String> = q
+        .image_ids
+        .as_deref()
+        .map(|s| {
+            s.split(',')
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    if body.is_empty() && prompt.is_none() && image_ids.is_empty() {
         return Err(ApiError::bad_request(
-            "Provide a picture (raw RGBA pixels) or a text prompt to generate CAD",
+            "Provide a picture (raw RGBA pixels), image_ids, or a text prompt to generate CAD",
         ));
     }
     if !body.is_empty() && (q.w == 0 || q.h == 0 || q.w * q.h > 4096 * 4096) {
@@ -821,12 +872,35 @@ async fn predict(
         }
     };
 
+    // Several pictures at once: stage the named assets into a manifest the
+    // vision command reads, so one image, a set of views, or a photo plus a
+    // reference all take the same road.
+    let staged: Option<(std::path::PathBuf, std::path::PathBuf)> = if image_ids.is_empty() {
+        None
+    } else {
+        Some(stage_images(&app, &image_ids, prompt)?)
+    };
+
     if let Some(cmd) = std::env::var("CADFORGE_VISION")
         .ok()
         .filter(|c| !c.trim().is_empty())
     {
-        match vision_command(&cmd, adapter.as_deref(), adapter_model.as_deref(), &body, q.w, q.h, prompt).await {
+        match vision_command(
+            &cmd,
+            adapter.as_deref(),
+            adapter_model.as_deref(),
+            &body,
+            q.w,
+            q.h,
+            prompt,
+            staged.as_ref().map(|(m, _)| m.as_path()),
+        )
+        .await
+        {
             Ok(mut inference) => {
+                if let Some((_, dir)) = &staged {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
                 inference.source = format!("model: {cmd}");
                 return Ok(Json(serde_json::to_value(inference).unwrap_or_default()));
             }
@@ -836,9 +910,17 @@ async fn predict(
         }
     }
 
+    if let Some((_, dir)) = &staged {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     if body.is_empty() {
         return Err(ApiError::bad_request(if notes.is_empty() {
-            "Text-to-CAD prompt generation requires CADFORGE_VISION (Qwen3-VL) to be configured".into()
+            if image_ids.is_empty() {
+                "Text-to-CAD prompt generation requires CADFORGE_VISION (Qwen3-VL) to be configured".into()
+            } else {
+                "Picture-to-CAD generation requires CADFORGE_VISION (Qwen3-VL) to be configured".into()
+            }
         } else {
             notes.join("; ")
         }));
@@ -880,6 +962,7 @@ async fn vision_command(
     w: usize,
     h: usize,
     prompt: Option<&str>,
+    manifest: Option<&std::path::Path>,
 ) -> Result<crate::vision::Inference, String> {
     let path = if rgba.is_empty() {
         None
@@ -898,7 +981,11 @@ async fn vision_command(
         c.arg("-c").arg(cmd);
         c
     };
-    if let Some(p) = &path {
+    if let Some(m) = manifest {
+        // The multi-picture road: the command reads every image from the
+        // manifest, so CADFORGE_IMAGE (one raw RGBA file) is not needed.
+        command.env("CADFORGE_IMAGES", m);
+    } else if let Some(p) = &path {
         command
             .env("CADFORGE_IMAGE", p)
             .env("CADFORGE_WIDTH", w.to_string())
@@ -932,14 +1019,23 @@ async fn vision_command(
         ));
     }
 
-    // A model that logs before it answers is normal; take the last JSON object.
+    // A model that logs before it answers is normal; take the last line that
+    // is a whole JSON object. Scanning backwards line by line beats hunting for
+    // braces: the answer nests a whole program object, so the last '{' in the
+    // text is never the answer's opening brace.
     let text = String::from_utf8_lossy(&out.stdout);
-    let start = text
-        .rfind('{')
-        .ok_or_else(|| "it printed no JSON".to_string())?;
-    let candidate = &text[start..];
-    let mut inference: crate::vision::Inference = serde_json::from_str(candidate)
-        .map_err(|e| format!("its JSON did not match the expected shape: {e}"))?;
+    let mut inference: Option<crate::vision::Inference> = None;
+    for line in text.lines().rev() {
+        let line = line.trim();
+        if !line.starts_with('{') {
+            continue;
+        }
+        if let Ok(parsed) = serde_json::from_str(line) {
+            inference = Some(parsed);
+            break;
+        }
+    }
+    let mut inference = inference.ok_or_else(|| "it printed no JSON".to_string())?;
     inference.source = format!("model: {cmd}");
     Ok(inference)
 }
@@ -1491,6 +1587,92 @@ struct CodegenRequest {
     program: crate::ops::Program,
 }
 
+#[derive(Deserialize)]
+struct ExportRequest {
+    /// A name for the downloaded bundle; anything non-filename goes in.
+    #[serde(default)]
+    name: String,
+    /// The program to draw and export. Either this or an asset_id.
+    #[serde(default)]
+    program: Option<crate::ops::Program>,
+    #[serde(default)]
+    asset_id: Option<String>,
+}
+
+/// One click from program to bundle: STEP part, STL mesh, dimensioned DXF
+/// sheet, per-view SVGs, the program itself, and the macros that rebuild it -
+/// zipped into a single download. The heavy lifting happens in FreeCAD (the
+/// rebuild macro, then the TechDraw macro); this handler just orchestrates and
+/// hands back the bytes.
+async fn export_part(
+    State(app): State<Arc<App>>,
+    Json(body): Json<ExportRequest>,
+) -> Result<Response, ApiError> {
+    // Same resolution as rebuild: a program in the body, or one read back out
+    // of a stored STEP asset.
+    let program = match (&body.program, &body.asset_id) {
+        (Some(p), _) => p.clone(),
+        (None, Some(id)) => {
+            let (path, _) = asset_path(&app, id)?;
+            let bytes = std::fs::read(&path).map_err(|_| ApiError::not_found("asset file"))?;
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            let file = crate::step::StepFile::parse(&text).map_err(ApiError::bad_request)?;
+            crate::step::to_program(&file)
+        }
+        (None, None) => return Err(ApiError::bad_request("give me an asset_id or a program")),
+    };
+    program.validate().map_err(ApiError::bad_request)?;
+
+    let name = body.name.clone();
+    let (bytes, filename) = tokio::task::spawn_blocking(move || -> Result<(Bytes, String), String> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let out_dir = app.root.join("exports").join(&id);
+        std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
+        // The program rides along in the bundle so the part can be regenerated.
+        std::fs::write(
+            out_dir.join("program.json"),
+            serde_json::to_string_pretty(&program).unwrap_or_default(),
+        )
+        .map_err(|e| e.to_string())?;
+        // The part: STEP + STL through the existing FreeCAD rebuild macro.
+        crate::freecad::run(&program, &out_dir)?;
+        // The sheet: TechDraw page -> DXF/SVG, then everything zipped.
+        let drawing_src = crate::drawing::script(&program, &out_dir)?;
+        crate::drawing::run_macro(&drawing_src, &out_dir, "draw.py")?;
+        let bundle = out_dir.join("cadforge_export.zip");
+        if !bundle.exists() {
+            return Err("FreeCAD did not produce the export bundle".to_string());
+        }
+        let bytes = std::fs::read(&bundle).map_err(|e| e.to_string())?;
+        let safe: String = name
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let safe = if safe.is_empty() { "part".to_string() } else { safe };
+        Ok((Bytes::from(bytes), format!("cadforge-{safe}.zip")))
+    })
+    .await
+    .map_err(|e| ApiError::bad_request(e.to_string()))?
+    .map_err(ApiError::bad_request)?;
+
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/zip"));
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
+            .map_err(|_| ApiError::bad_request("bad filename"))?,
+    );
+    let mut res = Response::new(Body::from(bytes));
+    *res.headers_mut() = headers;
+    Ok(res)
+}
+
 /// Generate both FreeCAD Python macro and SolidWorks VBA macro (.bas) from an operation program.
 async fn codegen(
     State(app): State<Arc<App>>,
@@ -1768,6 +1950,7 @@ pub fn router(app: Arc<App>) -> axum::Router {
         .route("/api/predict", post(predict))
         .route("/api/rebuild", post(rebuild))
         .route("/api/codegen", post(codegen))
+        .route("/api/export", post(export_part))
         .route("/api/tensorboard", post(launch_tensorboard))
         .route("/api/events", get(events))
         .route("/api/assets/events", get(asset_events))

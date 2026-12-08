@@ -201,10 +201,11 @@
         <button type="button" class="ghost mini" id="btn-sample-robot" title="Load sample Robot Dog image and test inference">Robot Dog</button>
       </div>
       <div class="vision-drop" id="vision-drop" role="button" tabindex="0"
-           title="Choose a picture of a part, or drop one here">
+           title="Choose one or more pictures of a part, or drop them here">
         <svg class="ic" aria-hidden="true"><use href="#i-image"></use></svg>
-        <span>Click to choose a picture, or drop one here</span>
+        <span>Click to choose picture(s), or drop them here - one or several</span>
       </div>
+      <div id="vision-thumbs" style="display:none;gap:6px;flex-wrap:wrap;margin:6px 0;"></div>
       <canvas id="vision-canvas" width="256" height="256"></canvas>
       <label class="hint small" for="vision-prompt" style="display:block;margin-top:6px;">Design prompt (optional if picture is uploaded, or use prompt alone)</label>
       <textarea id="vision-prompt" rows="2" style="width:100%;margin:4px 0 8px;background:#0a0e13;color:#e2e8f0;border:1px solid #263140;border-radius:6px;padding:6px 8px;font-size:12px;" placeholder="e.g. 60x40x8mm steel plate with 4 corner M6 holes and 2mm fillets"></textarea>
@@ -275,7 +276,7 @@
 </main>
 
 <input type="file" id="file-input" multiple hidden />
-<input type="file" id="vision-input" accept="image/*" hidden />
+<input type="file" id="vision-input" accept="image/*" multiple hidden />
 
 <!-- Separate Input vs Generated Output Comparison Window -->
 <div class="modal-backdrop" id="compare-modal" hidden>

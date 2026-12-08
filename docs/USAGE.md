@@ -188,7 +188,12 @@ tools/make_step.py box   > box.step     # plain box
 
 ### 4.7 Picture to steps
 
-1. Drop a picture into **Picture to steps** and press *Run*.
+1. Drop one or several pictures into **Picture to steps** and press *Generate
+   CAD steps*. Several pictures are allowed: drop them all, and the studio shows
+   a thumbnail strip you can trim before spending a generation on them. With one
+   picture it works exactly as before; with several, the model sees every angle
+   at once (the studio uploads them and hands the server their ids, and
+   `ml/predict.py` builds a multi-image chat from the manifest).
 2. You get the build steps, a confidence, and the honest notes the baseline
    attaches: size is proportional (longest side = 100 mm) and depth is assumed.
 3. If the picture is an artifact of your own, select it first and the result is
@@ -363,6 +368,35 @@ nothing - naming what the run actually wrote, so `report.json` reads as *a repor
 and no weights* rather than as a mysterious failure. `scripts/train-local.cmd`
 writes `adapter/`; `ml/train_grpo.py` with `CADFORGE_STUB=1` writes none, which is
 why a stub run cannot be deployed.
+
+### 4.17 Part + drawings export
+
+The download contract, in one button. After **Picture to steps** produces a
+program, the result row grows **Download STEP + drawings (.zip)**. Pressing it
+runs the whole export chain and saves one zip:
+
+- `rebuilt.step` - the part, as AP214 STEP (re-imports as one valid solid).
+- `rebuilt.stl` - the same part as a mesh.
+- `drawing.dxf` - an A3 sheet (ISO 5457 layout, **no title block**, per the
+  drawing policy) with front / top / right / iso views and real dimensions:
+  one diameter per distinct hole size, centre-to-centre spacing for hole
+  patterns, fillet radii where the geometry allows, and the overall extents.
+  Tolerances appear only when the program carries them - there is no tolerance
+  data to invent, so unknown fits are simply omitted.
+- `view_front.svg`, `view_top.svg`, `view_right.svg`, `view_iso.svg` - the same
+  views as SVG for looking without a CAD tool.
+- `program.json`, `rebuild.py`, `draw.py` - the procedural scripts that made it,
+  so the bundle can be regenerated, not just opened.
+
+The same road over the API: `POST /api/export` with `{program: …, name: …}` (or
+`{asset_id: …}`) returns the zip bytes with a `content-disposition` header. It
+needs FreeCAD on the machine (`freecadcmd`); without it the studio says so
+instead of pretending.
+
+> "Exact" is doing a lot of work in this sentence. A single picture plus a
+> prompt gives you a *plausible* part and a *dimensioned* sheet; the dimensions
+> come from the program's own numbers, not from measuring the picture. Treat the
+> bundle as a starting point you check, not a finished manufacturing document.
 
 ## 5. Driving the API directly
 

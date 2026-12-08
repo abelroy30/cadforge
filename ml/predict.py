@@ -9,6 +9,9 @@ It is handed the picture on disk, as raw pixels:
     CADFORGE_IMAGE    path to width x height raw RGBA bytes
     CADFORGE_WIDTH    pixels across
     CADFORGE_HEIGHT   pixels down
+    CADFORGE_IMAGES   path to a JSON manifest for several pictures at once:
+                      {"images": [path, ...], "prompt": str}
+                      (wins over CADFORGE_IMAGE when both are set)
     CADFORGE_ADAPTER  the LoRA adapter to load (optional)
     CADFORGE_MODEL    base model id (optional)
 
@@ -139,11 +142,12 @@ def parse_program(text):
 
 def main():
     image_path = os.environ.get("CADFORGE_IMAGE")
+    manifest_path = os.environ.get("CADFORGE_IMAGES")
     width = int(os.environ.get("CADFORGE_WIDTH", "0"))
     height = int(os.environ.get("CADFORGE_HEIGHT", "0"))
     user_prompt = os.environ.get("CADFORGE_PROMPT", "").strip()
-    if not user_prompt and (not image_path or not width or not height):
-        fail("Provide either CADFORGE_IMAGE (+ WIDTH/HEIGHT) or CADFORGE_PROMPT")
+    if not user_prompt and not manifest_path and (not image_path or not width or not height):
+        fail("Provide either CADFORGE_IMAGE (+ WIDTH/HEIGHT), CADFORGE_IMAGES (a manifest) or CADFORGE_PROMPT")
 
     # Trust what the studio is told to pass, and nothing else. Deployment hands
     # over the adapter path and the base model's *name*; when neither is set,
@@ -171,7 +175,25 @@ def main():
         fail(f"the model stack is not installed ({exc})")
 
     image = None
-    if image_path:
+    images = []
+    if manifest_path:
+        # The studio hands over several pictures at once - one image, a whole
+        # set of views, or a photo plus a reference. The manifest names them
+        # all, so the model sees every angle instead of being told to pick one.
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as mf:
+                spec = json.load(mf)
+        except Exception as exc:
+            fail(f"the image manifest the studio staged is unreadable ({exc})")
+        for p in spec.get("images", []):
+            if not os.path.isfile(p):
+                fail(f"one of the images the studio staged is missing: {p}")
+            images.append(Image.open(p).convert("RGB"))
+        if not images:
+            fail("the image manifest lists no images")
+        if not user_prompt and spec.get("prompt"):
+            user_prompt = str(spec["prompt"]).strip()
+    elif image_path:
         if not os.path.isfile(image_path):
             fail("the picture the studio staged is missing")
         # Decode image: support raw RGBA bytes as well as encoded files (PNG/JPEG/WebP)
@@ -240,12 +262,20 @@ def main():
     if user_prompt:
         prompt_text += "\n\nUser design prompt: " + user_prompt
 
-    content = [{"type": "image"}, {"type": "text", "text": prompt_text}] if image is not None else [{"type": "text", "text": prompt_text}]
-    messages = [{"role": "user", "content": content}]
-    text = processor.apply_chat_template(
-        messages, tokenize=False, add_generation_prompt=True
-    )
-    if image is not None:
+    if images:
+        content = [{"type": "image"} for _ in images]
+        content.append({"type": "text", "text": prompt_text})
+        messages = [{"role": "user", "content": content}]
+        text = processor.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True
+        )
+        inputs = processor(text=[text], images=images, return_tensors="pt")
+    elif image is not None:
+        content = [{"type": "image"}, {"type": "text", "text": prompt_text}]
+        messages = [{"role": "user", "content": content}]
+        text = processor.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True
+        )
         inputs = processor(text=[text], images=[image], return_tensors="pt")
     else:
         inputs = processor(text=[text], return_tensors="pt")
