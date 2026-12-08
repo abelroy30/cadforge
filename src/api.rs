@@ -430,6 +430,24 @@ struct NewModel {
     #[serde(default)]
     params: Option<u64>,
     #[serde(default)]
+    architecture: Option<String>,
+    #[serde(default)]
+    quantization: Option<String>,
+    #[serde(default)]
+    dtype: Option<String>,
+    #[serde(default)]
+    context_tokens: Option<u64>,
+    #[serde(default)]
+    layers: Option<u32>,
+    #[serde(default)]
+    hidden_size: Option<u32>,
+    #[serde(default)]
+    heads: Option<u32>,
+    #[serde(default)]
+    kv_heads: Option<u32>,
+    #[serde(default)]
+    vocab_size: Option<u64>,
+    #[serde(default)]
     notes: String,
 }
 
@@ -449,6 +467,15 @@ async fn create_model(
         name: body.name.trim().to_string(),
         kind: body.kind,
         params: body.params,
+        architecture: body.architecture,
+        quantization: body.quantization,
+        dtype: body.dtype,
+        context_tokens: body.context_tokens,
+        layers: body.layers,
+        hidden_size: body.hidden_size,
+        heads: body.heads,
+        kv_heads: body.kv_heads,
+        vocab_size: body.vocab_size,
         notes: body.notes,
         created_at: now(),
     };

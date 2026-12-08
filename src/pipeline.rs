@@ -610,6 +610,8 @@ mod tests {
             name: "small".into(),
             kind: "base".into(),
             params: Some(1_000),
+            architecture: None, quantization: None, dtype: None, context_tokens: None,
+            layers: None, hidden_size: None, heads: None, kv_heads: None, vocab_size: None,
             notes: String::new(),
             created_at: crate::model::now(),
         });

@@ -779,6 +779,15 @@ pub fn storage_report(root: &Path, db: &Db) -> serde_json::Value {
                 "name": m.name,
                 "kind": m.kind,
                 "params": m.params,
+                "architecture": m.architecture,
+                "quantization": m.quantization,
+                "dtype": m.dtype,
+                "context_tokens": m.context_tokens,
+                "layers": m.layers,
+                "hidden_size": m.hidden_size,
+                "heads": m.heads,
+                "kv_heads": m.kv_heads,
+                "vocab_size": m.vocab_size,
                 // Bytes per weight, at the precisions people actually run.
                 "weights_estimate": {
                     "fp16": params * 2,

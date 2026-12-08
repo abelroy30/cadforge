@@ -294,6 +294,8 @@ function renderModels() {
   const rows = STATE.models.map((m) => {
     const row = el("div", "row");
     row.append(el("span", "name", m.name));
+    const spec = [m.architecture, m.quantization, m.dtype, m.context_tokens ? (m.context_tokens / 1024).toFixed(0) + "K ctx" : null].filter(Boolean).join(" · ");
+    if (spec) row.append(el("span", "chip-kind", spec));
     row.append(el("span", "chip-kind", m.kind));
     row.append(removeButton(m.name, "/api/models/" + m.id));
     return row;
@@ -1838,12 +1840,13 @@ async function renderStorage() {
     box.append(el("div", "section-label", "Models"));
     const table = el("table", "streams");
     const head = el("tr");
-    ["model", "params", "4-bit", "adapter"].forEach((h) => head.append(el("th", null, h)));
+    ["model", "architecture", "params", "4-bit", "adapter"].forEach((h) => head.append(el("th", null, h)));
     table.append(head);
     st.models.forEach((m) => {
       const est = m.weights_estimate || {};
       const tr = el("tr");
       tr.append(el("td", "name", m.name));
+      tr.append(el("td", "num", m.architecture || "-"));
       tr.append(el("td", "num", m.params ? (m.params / 1e9).toFixed(2) + "B" : "-"));
       tr.append(el("td", "num", m.params ? "~" + sizeText(est.int4) : "-"));
       tr.append(el("td", "num", m.adapters_bytes ? sizeText(m.adapters_bytes) : "none yet"));
@@ -2134,8 +2137,15 @@ function wire() {
             name: "Qwen3-VL-4B-Instruct",
             kind: "vision",
             architecture: "Qwen3-VL",
-            parameters: 4000000000,
-            context_tokens: 8192,
+            params: 4000000000,
+            quantization: "bitsandbytes nf4",
+            dtype: "bfloat16",
+            context_tokens: 262144,
+            layers: 36,
+            hidden_size: 2560,
+            heads: 32,
+            kv_heads: 8,
+            vocab_size: 151936,
           }),
         });
         STATE.models.push(model);
