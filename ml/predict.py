@@ -135,8 +135,28 @@ def parse_program(text):
         fail(f"the model's JSON did not parse ({exc})")
     if not program.get("ops"):
         fail("the model returned a program with no operations")
-    program.setdefault("version", 1)
+    program["version"] = int(program.get("version", 1))
     program.setdefault("units", "mm")
+
+    # Normalize op schemas to match src/ops.rs serde contract (e.g. Profile tag "shape")
+    normalized_ops = []
+    for op in program.get("ops", []):
+        if isinstance(op, str):
+            continue
+        if not isinstance(op, dict):
+            continue
+        prof = op.get("profile")
+        if isinstance(prof, dict) and "shape" not in prof:
+            if "points" in prof:
+                prof["shape"] = "polygon"
+            elif "diameter" in prof or "radius" in prof:
+                prof["shape"] = "circle"
+                prof.setdefault("center", [0.0, 0.0, 0.0])
+                if "diameter" not in prof:
+                    prof["diameter"] = float(prof.pop("radius", 5.0)) * 2.0
+        normalized_ops.append(op)
+    if normalized_ops:
+        program["ops"] = normalized_ops
     return program
 
 
