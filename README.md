@@ -12,7 +12,9 @@ file, and the dependency map) · `docs/PROJECT.md` (what it is and why) ·
 `docs/SUMMARY.md` (where it stands — verified, unverified, and what is known
 broken) · `docs/TRAINING.md` (fine-tuning on a small GPU) ·
 `docs/CODEBASE_ANALYSIS.md` (the current, verified state of the code — 40 routes,
-10 operation kinds, GRPO trainer, screenshots) · `docs/SIMPLIFICATION_PLAN.md`
+10 operation kinds, GRPO trainer, screenshots) · `docs/E2E_TEST_PLAN.md` (the
+automated tests that prove one full training → checkpoint → deploy loop) ·
+`docs/SIMPLIFICATION_PLAN.md`
 (the ordered plan to consolidate the pipeline).
 
 ## Run it
