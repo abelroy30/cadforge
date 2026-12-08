@@ -24,6 +24,12 @@ if errorlevel 1 goto :buildfailed
 echo.
 
 :run
+if not defined CADFORGE_TRAINER (
+  echo   Note: no external trainer is configured, so training runs will use the
+  echo   built-in simulation, not a real model. For real GPU training, close this
+  echo   and use run-with-ml.cmd instead.
+  echo.
+)
 echo   Starting cadforge. A browser window will open by itself.
 echo   Keep this window open while you work. Press Ctrl+C to stop.
 echo.

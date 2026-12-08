@@ -2329,27 +2329,47 @@ function wire() {
     }
 
     $("#sel-model").value = model.id;
-    $("#sel-dataset").value = dataset.id;
 
-    hint.textContent = "Launching Ampere-optimized training run...";
-    try {
-      const run = await api("/api/runs", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ base_model_id: model.id, dataset_id: dataset.id }),
-      });
-      activeRunId = run.id;
-      autoDeployRunId = run.id;
-      const i = STATE.runs.findIndex((r) => r.id === run.id);
-      if (i >= 0) STATE.runs[i] = run; else STATE.runs.push(run);
-      renderRuns();
-      showRun(run);
-      hint.textContent = "Training run running on RTX 3070 with TF32 & SDPA. Auto-deploying on finish...";
-    } catch (err) {
-      hint.textContent = "Could not start run: " + err.message;
-    } finally {
-      btn.disabled = false;
+    // One click must not dead-end on a dataset the studio cannot train on: a
+    // picture-less dataset is refused with a reason (nothing carries a program),
+    // so try the preferred one first, then the rest biggest-first, and keep
+    // going while the refusal is "nothing to learn from". Any other error is
+    // surfaced as-is, because it is not about this dataset.
+    const others = STATE.datasets
+      .filter((d) => d.id !== dataset.id)
+      .sort((a, b) => (b.asset_ids || []).length - (a.asset_ids || []).length);
+    let run = null;
+    let lastError = null;
+    for (const ds of [dataset, ...others]) {
+      try {
+        run = await api("/api/runs", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ base_model_id: model.id, dataset_id: ds.id }),
+        });
+        break;
+      } catch (err) {
+        lastError = err;
+        const msg = String((err && err.message) || "");
+        if (!/operation program|held-out side/.test(msg)) break; // not about the dataset
+      }
     }
+    if (!run) {
+      hint.textContent =
+        "Could not start run: " + ((lastError && lastError.message) || "no dataset to train on");
+      btn.disabled = false;
+      return;
+    }
+
+    $("#sel-dataset").value = run.dataset_id;
+    activeRunId = run.id;
+    autoDeployRunId = run.id;
+    const i = STATE.runs.findIndex((r) => r.id === run.id);
+    if (i >= 0) STATE.runs[i] = run; else STATE.runs.push(run);
+    renderRuns();
+    showRun(run);
+    hint.textContent = "Training run running on RTX 3070 with TF32 & SDPA. Auto-deploying on finish...";
+    btn.disabled = false;
   });
 
   $("#btn-run").addEventListener("click", async () => {
