@@ -11,6 +11,50 @@ Repo state at handoff: HEAD `a080ffb` on top of `abdaea7` → `8391ac9` →
 
 ---
 
+## 0. Update — N1 shipped
+
+**The fake trainer and the L3 harness exist, and phases A–C run green.**
+`tests/fixtures/fake_trainer.py` implements the spec in §2 below (it was
+written to that spec, not the other way round), and `scripts/test_e2e.py`
+drives phases A–C over HTTP against a live server: **20 cases, green in
+~25 s**, every assertion one the E2E plan already names. `cargo test` is
+**123** green (111 unit + 12 UI contract) — the new case is
+`pipeline::tests::a_cancelled_run_kills_its_external_trainer`. The standing
+checks stay clean: `python -m py_compile ml/predict.py`,
+`node --check static/app.js`.
+
+**Two product fixes came with it**, both now pinned by case C7:
+
+1. *A cancelled run was resurrected as a success.* `finish()` wrote
+   `Succeeded` over whatever status the run had, so a run cancelled
+   mid-flight — trainer killed, status `Cancelled` — could still be
+   reported as a successful run with a converged note. `finish()` now
+   leaves a `Cancelled` status alone (it still sets `finished_at`), and
+   the external-run path logs `run cancelled` and returns without
+   calling `finish`.
+2. *Cancelling did not kill the trainer.* The external child (a
+   `cmd.exe` tree on Windows) kept running after the run was marked
+   cancelled — an orphaned python holding the output directory.
+   `kill_trainer` now takes the process tree down (`taskkill /F /T /PID`
+   on Windows, `child.kill()` as the backstop everywhere), the stdout
+   reader `select!`s between lines and the cancel bus so a cancel is
+   noticed while the trainer is still talking, and a cancel that lands
+   while the run is still queued bails before the trainer is spawned at
+   all. The run subscribes to the bus *before* it is marked `Running`,
+   so there is no window in which a cancel is lost.
+
+One harness-side design note worth remembering: **one server at a time
+per data dir.** Several instances on one dir each hold their own copy of
+`db.json` and the last save to land wins — the deployment written by one
+server vanishes under a later server's feet. The harness therefore
+restarts the same data dir with one flag set per scenario (verdict /
+crash / hang), which is also how a user would click through the studio.
+The split rule is pinned by reimplementing the studio's FNV-1a in the
+harness, so a change in `src/dataset.rs` that moves a part between train
+and eval fails here.
+
+---
+
 ## 1. What this session shipped
 
 **The export bundle — the end-goal arrow, end to end.** `POST /api/export`
@@ -84,9 +128,8 @@ Docs updated with the session: `docs/USAGE.md` §4.7 (multi-image) and §4.17
 
 ## 2. The fake trainer fixture, in full
 
-`tests/fixtures/fake_trainer.py` does not exist yet — building it is the first
-next step (N1 below). This is what it is, so a later session does not have to
-re-derive it.
+`tests/fixtures/fake_trainer.py` **exists** (N1 done) and matches this spec.
+What follows is what it is, kept here so the contract stays written down.
 
 **What it is.** A stand-in script that behaves like `ml/train_grpo.py` *only in
 the part the studio actually talks to*, without importing torch or touching a
@@ -138,37 +181,41 @@ dimension count, STEP round-trip); multi-image staging + manifest + stub-model
 answer; the fillet fallback on a holed plate; model-registry dedupe and run
 delete guards (earlier session); `cuda: true` on the RTX 3070 (earlier session).
 
+**Verified by the L3 harness** (`scripts/test_e2e.py`, phases A–C, ~25 s,
+no GPU): the system probe and the honest trainer ladder; model auto-discovery
+and dedupe-keeps-deployed; upload → dataset pairing → manifest guards
+(including the split hash and the program-less-dataset refusal); the happy path
+end to end (`succeeded` / `Converged`, the curve, tree-diff outputs, the
+manifest handoff, `CADFORGE_RUN`/`CADFORGE_OUT` delivery); the non-converged
+verdict; the crash (stderr captured, run `failed`); cancel (trainer process
+tree killed, run stays `cancelled`, logged); the deploy guards and undeploy;
+the SSE stream (`queued → running → succeeded`, in order).
+
 **Verified by unit/contract tests only:** the drawing macro's *generated text*
 (sheet name, view names, embedded numbers) — `src/drawing.rs` tests; the
 macro's *runtime* behaviour was verified by hand, not by a test; the
 `Inference` serde defaults; the vision line-scan parser.
 
 **Not verified at all:** any real training (GPU busy — R1–R5 pending); the
-L3 HTTP suite (the harness script `scripts/test_e2e.py` does not exist yet);
-the UI's export button and thumbnail strip in a real browser (the screenshot
+UI's export button and thumbnail strip in a real browser (the screenshot
 shows the panel, not a clicked export); multi-image through the *real* Qwen
 model (only the stub path); DWG of any kind (there is none — DXF is the
-contract); the SolidWorks COM extractor on a fresh machine.
+contract); the SolidWorks COM extractor on a fresh machine; phases D–G of the
+E2E plan (the harness structure leaves room for them as more phase functions).
 
 ---
 
 ## 4. What is next, in order
 
-**N1 — the fake trainer + the L3 harness (the hinge).** Build
-`tests/fixtures/fake_trainer.py` to §4 of `docs/E2E_TEST_PLAN.md`, then
-`scripts/test_e2e.py` implementing phases A–C over HTTP against a live server
-(A: system/trainer/registry; B: upload → dataset → manifest guards; C: the fake
-trainer's happy path, curve, verdict, tree-diff, crash, cancel, delete guards).
-Acceptance: the script runs green against a clean server in under a minute, and
-every assertion it makes is one the plan already names — do not weaken a
-contract to make a case pass.
+**N1 — done** (see §0). Acceptance met: the script runs green against a clean
+server in under a minute, and every assertion is one the plan already names.
 
 **N2 — the vision fixture + phases F8–F10 and I.** `tests/fixtures/fake_vision.py`
 as above; automate F8–F10 (multi-image manifest, single-road regression,
 `predict.py` contract) and phase I (I0–I7: no-FreeCAD message, zip contents, DXF
-dimensions, STEP round-trip, asset_id road, invalid program, UI contract). I1–I4
-were verified by hand this session; the harness should reproduce them
-automatically.
+dimensions, STEP round-trip, asset_id road, invalid program, UI contract). I1–I4 were verified by hand in the export session; the harness should reproduce
+them automatically. Note: phase I needs FreeCAD on the box, so those cases
+should skip-with-a-reason where `freecadcmd` is absent rather than fail.
 
 **N3 — P1.2, view-capture consolidation.** Two capture paths remain: the
 SolidWorks COM extractor and `batch_capture_6_views.py`. Fold to one convention.
@@ -239,9 +286,10 @@ VRAM budget < 7.5 GB). Do not launch before then.
 
 ## 6. How to resume
 
-1. `cargo test` — must be 122 green before touching anything.
+1. `cargo test` — must be 123 green before touching anything.
 2. Start a clean server (no stub vision) and confirm `GET /api/state` answers.
-3. Pick the next item from §4; N1 is the hinge — phases C–E cannot be automated
-   without it, and everything after N1 builds on the same harness.
-4. Keep the rule from `docs/E2E_TEST_PLAN.md` §7: an L3 failure names the broken
-   arrow; do not fix it by weakening an assertion.
+3. `python scripts/test_e2e.py` — the L3 tier should go green in ~25 s; if it
+   does not, the failure names the broken arrow (§7 of the E2E plan: fix the
+   arrow, never weaken the assertion).
+4. Pick the next item from §4; N2 is next — phases C–E are automated, and
+   everything after N2 builds on the same harness.

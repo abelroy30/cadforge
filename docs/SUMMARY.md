@@ -139,6 +139,14 @@ both deletions were refused with a reason while it was going, then accepted afte
 it finished, with a repeat delete returning a clean 404 and the run's own record
 surviving.
 
+**Since then** (see `docs/HANDOFF.md` §0): the L3 tier exists.
+`tests/fixtures/fake_trainer.py` speaks the trainer protocol without torch or a
+GPU, and `scripts/test_e2e.py` drives phases A–C of `docs/E2E_TEST_PLAN.md` over
+HTTP against a live server — 20 cases, green in ~25 s, covering uploads, dataset
+pairing, the happy training path, the curve and verdict, the manifest handoff,
+the crash, the cancel (trainer process killed, run stays cancelled), the deploy
+guards, and the SSE stream. `cargo test` is 123 green.
+
 ---
 
 ## What is NOT verified
