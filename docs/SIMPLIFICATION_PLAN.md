@@ -31,9 +31,16 @@ they can be done incrementally and independently.
 * **1.6 run lifecycle: delete** — done: `DELETE /api/runs/{id}` (refused while
   running or while deployed) plus a Delete button on finished runs. Pruning is
   left as the only open end of this item.
+* **Part + drawings export, multi-image input, Sculta evaluation** — done
+  (`a080ffb`, after the plan was written): `POST /api/export` bundles STEP +
+  STL + a dimensioned TechDraw DXF/SVG sheet + the procedural scripts; the
+  vision panel takes several pictures; Sculta was evaluated and parked (see
+  `docs/SCULTA_EVALUATION.md`). Not in the original plan; the export contract
+  and its tests live in `docs/E2E_TEST_PLAN.md` phase I and F8–F10.
 
 Remaining: 1.2 (view-capture consolidation), 1.5 (dataset copies → sources),
-the rest of P2.
+the rest of P2, and the E2E harness (`tests/fixtures/fake_trainer.py` +
+`scripts/test_e2e.py`) — see `docs/HANDOFF.md` for the ordered next steps.
 
 ---
 

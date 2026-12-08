@@ -17,7 +17,8 @@ automated tests that prove one full training → checkpoint → deploy loop, plu
 the part + drawings export contract) · `docs/SCULTA_EVALUATION.md` (why the
 new Sculta kernel was evaluated and parked, not adopted) ·
 `docs/SIMPLIFICATION_PLAN.md`
-(the ordered plan to consolidate the pipeline).
+(the ordered plan to consolidate the pipeline) · `docs/HANDOFF.md` (the current
+session state and the ordered next steps — read this first when resuming).
 
 ## Run it
 

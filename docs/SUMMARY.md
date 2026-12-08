@@ -5,6 +5,11 @@ Where the project stands: what works, what has been verified and how, what has
 
 Last reviewed: November 2026.
 
+> **For resuming work:** `docs/HANDOFF.md` carries the current session state,
+> the fake-trainer fixture spec, the verified-vs-not split, and the ordered next
+> steps. This document is the older review; where they disagree, the handoff is
+> newer.
+
 ---
 
 ## In one paragraph
