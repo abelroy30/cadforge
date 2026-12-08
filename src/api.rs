@@ -681,6 +681,11 @@ async fn create_run(
         run
     };
 
+    // Announce the queued run before the trainer starts: the UI watches the
+    // event stream for state changes, and queued is the first one a run goes
+    // through.
+    let _ = app.bus.send(run.clone());
+
     let app2 = app.clone();
     let id = run.id.clone();
     tokio::spawn(async move { crate::pipeline::execute(app2, id).await });

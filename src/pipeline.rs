@@ -314,11 +314,27 @@ async fn external_run(app: Arc<App>, run_id: String, cmd: String) {
     // so the difference after the trainer exits is exactly what it produced.
     let before = tree(&out_dir);
 
+    // Subscribe before the trainer is marked as running, so a cancel that lands
+    // while it is starting is still seen. The bus carries every run update; we
+    // only care about our own turning Cancelled.
+    let mut rx = app.bus.subscribe();
+
+    // A cancel that landed while the run was still queued must not be undone by
+    // starting the trainer anyway.
+    if cancelled(&app, &run_id) {
+        log(&app, &run_id, "warn", "run cancelled");
+        commit(&app, &run_id);
+        return;
+    }
+
     {
         let mut db = app.db.lock().unwrap();
         if let Some(run) = db.runs.iter_mut().find(|r| r.id == run_id) {
-            run.status = RunStatus::Running;
-            run.stage = "External trainer".into();
+            // Never overwrite a cancel that raced in while the run was queued.
+            if run.status != RunStatus::Cancelled {
+                run.status = RunStatus::Running;
+                run.stage = "External trainer".into();
+            }
         }
     }
     log(
@@ -365,71 +381,33 @@ async fn external_run(app: Arc<App>, run_id: String, cmd: String) {
         }
     };
 
+    // Stream the trainer's output, but watch the bus at the same time: a
+    // trainer that hangs (the fake trainer's FAKE_HANG, or a real one that lost
+    // its GPU) would otherwise keep the task - and the process - alive forever
+    // after the user cancelled it.
     if let Some(out) = child.stdout.take() {
         let mut lines = BufReader::new(out).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            if let Some(rest) = line.strip_prefix(STEP_PREFIX) {
-                match serde_json::from_str::<crate::model::CurvePoint>(rest) {
-                    Ok(point) => {
-                        {
-                            let mut db = app.db.lock().unwrap();
-                            if let Some(run) = db.runs.iter_mut().find(|r| r.id == run_id) {
-                                run.curve.push(point.clone());
-                            }
-                        }
-                        log(
-                            &app,
-                            &run_id,
-                            "info",
-                            format!(
-                                "step {} \u{b7} reward {:.3} \u{b7} mean {:.3} \u{b7} best {:.3} \u{b7} stage {}",
-                                point.step, point.reward, point.mean, point.best, point.stage
-                            ),
-                        );
-                    }
-                    Err(e) => log(
-                        &app,
-                        &run_id,
-                        "warn",
-                        format!("could not read a progress line: {e}"),
-                    ),
-                }
-                commit(&app, &run_id);
-                continue;
-            }
-            if let Some(rest) = line.strip_prefix(DONE_PREFIX) {
-                let value: serde_json::Value =
-                    serde_json::from_str(rest).unwrap_or(serde_json::Value::Null);
-                let converged = value
-                    .get("converged")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                let reason = value
-                    .get("reason")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("no reason given");
-                let note = if converged {
-                    format!("converged: {reason}")
-                } else {
-                    format!("stopped without converging: {reason}")
-                };
-                {
-                    let mut db = app.db.lock().unwrap();
-                    if let Some(run) = db.runs.iter_mut().find(|r| r.id == run_id) {
-                        run.note = note.clone();
-                        run.stage = if converged {
-                            "Converged".into()
-                        } else {
-                            "Stopped - not converged".into()
-                        };
+        'stdout: loop {
+            tokio::select! {
+                next = lines.next_line() => {
+                    match next {
+                        Ok(Some(line)) => record_line(&app, &run_id, &line),
+                        Ok(None) | Err(_) => break,
                     }
                 }
-                log(&app, &run_id, if converged { "info" } else { "warn" }, note);
-                commit(&app, &run_id);
-                continue;
+                received = rx.recv() => {
+                    let stop = match received {
+                        Ok(run) => run.id == run_id && run.status == RunStatus::Cancelled,
+                        // Lagged (or closed): fall back to the database, so a
+                        // cancel is never missed just because a queue was full.
+                        Err(_) => cancelled(&app, &run_id),
+                    };
+                    if stop {
+                        kill_trainer(&mut child).await;
+                        break 'stdout;
+                    }
+                }
             }
-            log(&app, &run_id, "info", line);
-            commit(&app, &run_id);
         }
     }
     if let Some(err) = child.stderr.take() {
@@ -441,6 +419,14 @@ async fn external_run(app: Arc<App>, run_id: String, cmd: String) {
     }
 
     let ok = child.wait().await.map(|s| s.success()).unwrap_or(false);
+
+    // A cancelled run stays cancelled: killing the trainer is neither a success
+    // nor a failure, and the cancel endpoint has already recorded the verdict.
+    if cancelled(&app, &run_id) {
+        log(&app, &run_id, "warn", "run cancelled");
+        commit(&app, &run_id);
+        return;
+    }
 
     if ok {
         // A trainer reports its result by writing it down, so the run has to say
@@ -494,6 +480,92 @@ async fn external_run(app: Arc<App>, run_id: String, cmd: String) {
 const STEP_PREFIX: &str = "CADFORGE_STEP ";
 const DONE_PREFIX: &str = "CADFORGE_DONE ";
 
+/// One line of trainer output: a protocol line updates the curve or the verdict,
+/// anything else is log text. Every line is committed, so the UI sees progress
+/// as it happens.
+fn record_line(app: &App, run_id: &str, line: &str) {
+    if let Some(rest) = line.strip_prefix(STEP_PREFIX) {
+        match serde_json::from_str::<crate::model::CurvePoint>(rest) {
+            Ok(point) => {
+                {
+                    let mut db = app.db.lock().unwrap();
+                    if let Some(run) = db.runs.iter_mut().find(|r| r.id == run_id) {
+                        run.curve.push(point.clone());
+                    }
+                }
+                log(
+                    app,
+                    run_id,
+                    "info",
+                    format!(
+                        "step {} \u{b7} reward {:.3} \u{b7} mean {:.3} \u{b7} best {:.3} \u{b7} stage {}",
+                        point.step, point.reward, point.mean, point.best, point.stage
+                    ),
+                );
+            }
+            Err(e) => log(
+                app,
+                run_id,
+                "warn",
+                format!("could not read a progress line: {e}"),
+            ),
+        }
+        commit(app, run_id);
+        return;
+    }
+    if let Some(rest) = line.strip_prefix(DONE_PREFIX) {
+        let value: serde_json::Value =
+            serde_json::from_str(rest).unwrap_or(serde_json::Value::Null);
+        let converged = value.get("converged").and_then(|v| v.as_bool()).unwrap_or(false);
+        let reason = value
+            .get("reason")
+            .and_then(|v| v.as_str())
+            .unwrap_or("no reason given");
+        let note = if converged {
+            format!("converged: {reason}")
+        } else {
+            format!("stopped without converging: {reason}")
+        };
+        {
+            let mut db = app.db.lock().unwrap();
+            if let Some(run) = db.runs.iter_mut().find(|r| r.id == run_id) {
+                run.note = note.clone();
+                run.stage = if converged {
+                    "Converged".into()
+                } else {
+                    "Stopped - not converged".into()
+                };
+            }
+        }
+        log(app, run_id, if converged { "info" } else { "warn" }, note);
+        commit(app, run_id);
+        return;
+    }
+    log(app, run_id, "info", line);
+    commit(app, run_id);
+}
+
+/// Kill the trainer process. On Windows the child is `cmd.exe`, and killing it
+/// alone would orphan the real trainer (the python behind it), so the whole
+/// process tree goes; elsewhere the child *is* the trainer (sh execs into it
+/// for a simple command), and killing it closes the pipes with it.
+async fn kill_trainer(child: &mut tokio::process::Child) {
+    #[cfg(windows)]
+    {
+        if let Some(pid) = child.id() {
+            let _ = tokio::process::Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &pid.to_string()])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .await;
+        }
+    }
+    // Backstop, and the whole story on other platforms: if the tree-kill missed
+    // anything (or taskkill is unavailable), the child itself goes.
+    let _ = child.kill().await;
+}
+
 /// Every file under a directory, as path relative to it -> size. Telling what a
 /// trainer produced means comparing this before and after it runs.
 fn tree(root: &std::path::Path) -> std::collections::BTreeMap<String, u64> {
@@ -529,20 +601,26 @@ fn finish(app: &App, run_id: &str, status: RunStatus) {
     {
         let mut db = app.db.lock().unwrap();
         if let Some(run) = db.runs.iter_mut().find(|r| r.id == run_id) {
-            run.status = status.clone();
-            run.progress = 1.0;
-            // A trainer that reported its own verdict keeps that stage. A run
-            // that stopped at its ceiling without converging must not end up
-            // labelled the same way as one that got there.
-            let verdict = run.stage.clone();
-            let reported = !run.note.is_empty();
-            run.stage = if status == RunStatus::Failed {
-                "Failed".into()
-            } else if reported {
-                verdict
-            } else {
-                "Done".into()
-            };
+            // A run that was cancelled stays cancelled, whatever the trainer did
+            // afterwards: a killed trainer is not a success and not a failure,
+            // and overwriting the verdict would tell the UI the run finished
+            // when the user stopped it.
+            if run.status != RunStatus::Cancelled {
+                run.status = status.clone();
+                run.progress = 1.0;
+                // A trainer that reported its own verdict keeps that stage. A run
+                // that stopped at its ceiling without converging must not end up
+                // labelled the same way as one that got there.
+                let verdict = run.stage.clone();
+                let reported = !run.note.is_empty();
+                run.stage = if status == RunStatus::Failed {
+                    "Failed".into()
+                } else if reported {
+                    verdict
+                } else {
+                    "Done".into()
+                };
+            }
             run.finished_at = Some(now());
         }
     }
@@ -784,6 +862,62 @@ mod tests {
             "the run should reach its checkpoint, got {messages:?}"
         );
         assert!(run.finished_at.is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A cancelled run must kill its trainer, not just relabel it. The cancel
+    /// endpoint flips the status; the pipeline owns the process, so it is the
+    /// pipeline's job to notice and kill. A hanging trainer is what a runaway
+    /// looks like, and without the kill the task - and the process behind it -
+    /// would live forever after the user moved on.
+    #[tokio::test]
+    async fn a_cancelled_run_kills_its_external_trainer() {
+        let dir = std::env::temp_dir().join(format!("cadforge-cancel-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = app(&dir);
+        seed(&app);
+
+        // A trainer that starts and then hangs, spelled for the shell the
+        // pipeline will use on this platform.
+        let cmd = if cfg!(windows) {
+            "ping -n 60 127.0.0.1 >nul".to_string()
+        } else {
+            "sleep 60".to_string()
+        };
+        let running = tokio::spawn(external_run(app.clone(), "r1".into(), cmd));
+
+        // Give the trainer a moment to start, then cancel the way the API does:
+        // flip the status, then announce it on the bus.
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        let snapshot = {
+            let mut db = app.db.lock().unwrap();
+            if let Some(run) = db.runs.iter_mut().find(|r| r.id == "r1") {
+                run.status = RunStatus::Cancelled;
+                run.stage = "Cancelling".into();
+            }
+            db.runs.iter().find(|r| r.id == "r1").cloned()
+        };
+        if let Some(run) = snapshot {
+            let _ = app.bus.send(run);
+        }
+
+        // The run must finish (the trainer was killed) rather than hang, and it
+        // must stay cancelled - a killed trainer is not a success.
+        tokio::time::timeout(std::time::Duration::from_secs(30), running)
+            .await
+            .expect("the cancelled run never finished - the trainer was not killed")
+            .unwrap();
+
+        let db = app.db.lock().unwrap();
+        let run = db.runs.iter().find(|r| r.id == "r1").unwrap();
+        let messages: Vec<&str> = run.log.iter().map(|l| l.message.as_str()).collect();
+        assert_eq!(run.status, RunStatus::Cancelled, "log: {messages:?}");
+        assert!(
+            messages.iter().any(|m| *m == "run cancelled"),
+            "the run should say it was cancelled, got {messages:?}"
+        );
+        drop(db);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
