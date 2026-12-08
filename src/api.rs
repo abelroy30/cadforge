@@ -24,15 +24,26 @@ async fn state(State(app): State<Arc<App>>) -> Json<Db> {
 /// The pipeline the studio will run, so the UI can show the stages up front.
 async fn trainer() -> Json<serde_json::Value> {
     use crate::pipeline::Trainer;
-    let t = crate::pipeline::DefaultTrainer;
-    let stages: Vec<serde_json::Value> = t
-        .stages()
-        .iter()
-        .map(|s| serde_json::json!({ "label": s.label, "detail": s.detail }))
-        .collect();
+    let external = std::env::var("CADFORGE_TRAINER")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    // The ladder has to be what a run will actually do. With CADFORGE_TRAINER
+    // set, every run is handed to that command and the simulated ladder below
+    // never runs; showing it anyway would be eight stages of theatre.
+    let stages: Vec<serde_json::Value> = match external.clone() {
+        Some(cmd) => vec![serde_json::json!({
+            "label": "External trainer",
+            "detail": format!("the studio hands the manifest to `{cmd}` and streams its output"),
+        })],
+        None => crate::pipeline::DefaultTrainer
+            .stages()
+            .iter()
+            .map(|s| serde_json::json!({ "label": s.label, "detail": s.detail }))
+            .collect(),
+    };
     Json(serde_json::json!({
-        "name": t.name(),
-        "external": std::env::var("CADFORGE_TRAINER").ok(),
+        "name": crate::pipeline::trainer_name(&external),
+        "external": external,
         "stages": stages,
     }))
 }
@@ -661,6 +672,42 @@ async fn cancel_run(
     Ok(Json(out))
 }
 
+/// Delete a finished run and its files. Runs used to accumulate forever, so a
+/// history of failed attempts became indistinguishable from noise. A run that
+/// is still going, or one a deployment is serving, is refused with a reason.
+async fn delete_run(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let mut db = app.db.lock().unwrap();
+    let run = db
+        .runs
+        .iter()
+        .find(|r| r.id == id)
+        .cloned()
+        .ok_or_else(|| ApiError::not_found("run"))?;
+    if matches!(run.status, RunStatus::Queued | RunStatus::Running) {
+        return Err(ApiError::bad_request(
+            "that run is still going - cancel it before deleting it",
+        ));
+    }
+    if let Some(d) = &db.deployment {
+        if d.run_id == id {
+            return Err(ApiError::bad_request(
+                "that run is what the studio is serving - undeploy it first",
+            ));
+        }
+    }
+    db.runs.retain(|r| r.id != id);
+    db.save(&app.root).map_err(ApiError::internal)?;
+    // The run's own folder goes with it: the record and its outputs are one job.
+    let dir = app.root.join("runs").join(&id);
+    if dir.is_dir() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Live run updates. Every committed change to a run is pushed here.
 async fn events(
     State(app): State<Arc<App>>,
@@ -758,12 +805,15 @@ async fn predict(
         match named {
             Some(named) => (Some(named), None),
             None => match &db.deployment {
+                // The *name* of the base model, not its registry id: the id is a
+                // UUID that no trainer can load, and the name is what
+                // `from_pretrained` understands (a local folder or a hub id).
                 Some(d) => (
                     Some(d.adapter.clone()),
-                    if d.base_model_id.is_empty() {
+                    if d.base_model.is_empty() {
                         None
                     } else {
-                        Some(d.base_model_id.clone())
+                        Some(d.base_model.clone())
                     },
                 ),
                 None => (None, None),
@@ -1737,6 +1787,7 @@ pub fn router(app: Arc<App>) -> axum::Router {
         .route("/api/extract/solidworks", post(extract_solidworks))
         .route("/api/extract/solidworks/status", get(extract_solidworks_status))
         .route("/api/runs", post(create_run))
+        .route("/api/runs/{id}", delete(delete_run))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/deploy", post(deploy_run))
         .route("/api/runs/{id}/history", get(run_history))

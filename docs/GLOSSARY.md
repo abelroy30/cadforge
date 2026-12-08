@@ -385,20 +385,24 @@ training loop in `CONCEPTS.md` says exactly what is.
 
 
 
-### `ml/train_vision.py`
-QLoRA fine-tune of a vision-language model. Default base model
-`Qwen/Qwen2-VL-2B-Instruct`. 4-bit NF4 quantisation with double quant, LoRA
-`r=16` / `alpha=32` / dropout 0.05 on `q_proj, k_proj, v_proj, o_proj`,
-gradient checkpointing, bf16.
+### `ml/train_grpo.py` (both modes)
+The studio's trainer, in one file, chosen by `CADFORGE_MODE`:
+
+* `grpo` (default) — the reward-scored loop described above.
+* `sft` — QLoRA fine-tune of a vision-language model: one picture-or-prompt to
+  one recorded program. 4-bit NF4 quantisation with double quant, LoRA
+  `r=32` on the attention and MLP projections, gradient checkpointing, bf16,
+  checkpoint auto-resume, TensorBoard scalars, and a 10 s live heartbeat.
 
 Reads: `CADFORGE_DATASET` (required), `CADFORGE_OUT` (default `checkpoints`),
 `CADFORGE_DATA`, `CADFORGE_MODEL`, `CADFORGE_EPOCHS` (3), `CADFORGE_LR` (2e-4),
 `CADFORGE_MAXLEN` (1024), `CADFORGE_BATCH` (1), `CADFORGE_GRAD_ACCUM` (16),
-`CADFORGE_LORA_R` (16).
+`CADFORGE_LORA_R` (32).
 
-Writes `out_dir/adapter/` and `out_dir/training-report.json` (`base_model`,
-`adapter`, `pairs`, `train`, `held_out`, `held_out_loss`, `epochs`,
-`learning_rate`, `lora_r`, `max_len`).
+Writes `out_dir/adapter/` and `out_dir/training-report.json` (`mode`,
+`base_model`, `adapter`, `pairs`, `train`, `held_out`, `held_out_loss`,
+`json_valid_pct`, `op_guess_acc`, `epochs`, `learning_rate`, `lora_r`,
+`max_len`).
 
 The split comes from each pair's manifest `split` field, not a percentage: it
 trains on `train` and scores the held-out pairs. With no usable pairs it stops
@@ -408,7 +412,8 @@ honest score. Full guide: `docs/TRAINING.md`.
 ### `ml/predict.py`
 Answers picture → steps with a trained adapter (or the base model). Reads the raw
 RGBA from `CADFORGE_IMAGE` with `CADFORGE_WIDTH`/`CADFORGE_HEIGHT`, optionally
-loads `CADFORGE_ADAPTER` (default `data/runs/adapter`) for `CADFORGE_MODEL`, and
+loads `CADFORGE_ADAPTER` onto `CADFORGE_MODEL` (the base model's *name*, as the
+studio passes it at deploy time; no hardcoded paths), and
 prints one JSON object as its last stdout line: `source`, `width`, `height`,
 `steps`, `program`, `confidence`, `notes`. Exiting non-zero is intended — the
 studio falls back to its own baseline. `confidence` is a hardcoded 0.5 placeholder.

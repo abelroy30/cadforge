@@ -71,6 +71,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&opts.data).ok();
 
     let mut db = Db::load(&opts.data);
+    // Weights that exist on disk register themselves: hand-typed registry
+    // entries are how duplicate rows and typos happen, and a folder's own
+    // config.json already knows its architecture. Already-registered names are
+    // left alone, so manual edits survive a rescan.
+    let discovered = crate::model::discover_models(std::path::Path::new("models"), &mut db);
+    let deduped = crate::model::dedupe_models(&mut db);
+    if discovered > 0 || deduped > 0 {
+        tracing::info!(
+            "model registry: {discovered} discovered, {deduped} duplicate row(s) collapsed"
+        );
+        if let Err(e) = db.save(&opts.data) {
+            tracing::warn!("could not save the model registry: {e}");
+        }
+    }
     // The reward a run is paid with is data, seeded visibly on first load so it
     // can be read, argued with and edited - not compiled in where nobody can see
     // what the model is actually being paid for.

@@ -369,6 +369,137 @@ impl Db {
     }
 }
 
+/// Scan a `models/` folder for weight directories and register any that are not
+/// registered yet.
+///
+/// Registration used to be hand-typed architecture specs, which is exactly the
+/// kind of thing that produces duplicate rows and typos. Each weights folder's
+/// own `config.json` already knows its architecture, quantization and context
+/// length, so reading that is more honest than typing it. A model already
+/// registered under the same folder name is left alone, so manual edits survive.
+pub fn discover_models(dir: &Path, db: &mut Db) -> usize {
+    let mut added = 0;
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return 0,
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let config_path = path.join("config.json");
+        let Ok(bytes) = std::fs::read(&config_path) else {
+            continue;
+        };
+        let Ok(config) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().to_string();
+        if db.models.iter().any(|m| m.name == name) {
+            continue;
+        }
+        let model_type = config
+            .get("model_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let architectures = config
+            .get("architectures")
+            .and_then(|a| a.as_array())
+            .and_then(|a| a.first())
+            .and_then(|a| a.as_str())
+            .unwrap_or("");
+        let is_vision = config.get("vision_config").is_some()
+            || architectures.contains("VL")
+            || model_type.contains("vl");
+        let quantization = config.get("quantization_config").map(|q| {
+            let method = q
+                .get("quant_method")
+                .and_then(|v| v.as_str())
+                .unwrap_or("quantized");
+            match q.get("bnb_4bit_quant_type").and_then(|v| v.as_str()) {
+                Some(qtype) => format!("{method} {qtype}"),
+                None => method.to_string(),
+            }
+        });
+        let context_tokens = config
+            .get("max_position_embeddings")
+            .or_else(|| {
+                config
+                    .get("text_config")
+                    .and_then(|t| t.get("max_position_embeddings"))
+            })
+            .and_then(|v| v.as_u64());
+        db.models.push(BaseModel {
+            id: uuid::Uuid::new_v4().to_string(),
+            name,
+            kind: if is_vision { "vision" } else { "base" }.to_string(),
+            params: None,
+            architecture: if model_type.is_empty() {
+                None
+            } else {
+                Some(model_type.to_string())
+            },
+            quantization,
+            dtype: None,
+            context_tokens,
+            layers: None,
+            hidden_size: None,
+            heads: None,
+            kv_heads: None,
+            vocab_size: None,
+            notes: format!("discovered from {}", config_path.display()),
+            created_at: now(),
+        });
+        added += 1;
+    }
+    added
+}
+
+/// Collapse registry rows that share a name. The registry grew by hand, so it
+/// ended up with the same model registered two or three times; every run and
+/// the deployment then had to guess which row was real. The row to keep is the
+/// one the deployment points at, else the oldest - the others are removed.
+pub fn dedupe_models(db: &mut Db) -> usize {
+    let deployed_id = db.deployment.as_ref().map(|d| d.base_model_id.clone());
+    // Decide, per name, which row survives: the one the deployment points at if
+    // there is one, else the oldest row with that name.
+    let mut survivor: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    for (i, m) in db.models.iter().enumerate() {
+        match survivor.get(&m.name) {
+            None => {
+                survivor.insert(m.name.clone(), i);
+            }
+            Some(&cur) => {
+                let is_deployed = |id: &str| {
+                    deployed_id.as_deref() == Some(id)
+                };
+                let replace = if is_deployed(&m.id) && !is_deployed(&db.models[cur].id) {
+                    true
+                } else if is_deployed(&m.id) == is_deployed(&db.models[cur].id) {
+                    // same standing: keep the older row
+                    db.models[cur].created_at > m.created_at
+                } else {
+                    false
+                };
+                if replace {
+                    survivor.insert(m.name.clone(), i);
+                }
+            }
+        }
+    }
+    let survivors: std::collections::HashSet<usize> = survivor.into_values().collect();
+    let before = db.models.len();
+    let mut next = 0;
+    db.models.retain(|_| {
+        let keep = survivors.contains(&next);
+        next += 1;
+        keep
+    });
+    before - db.models.len()
+}
+
 pub fn db_path(root: &Path) -> PathBuf {
     root.join("db.json")
 }
@@ -423,5 +554,84 @@ pub fn lane_for(ext: &str, kind: &AssetKind) -> &'static str {
             AssetKind::Image => "image",
             _ => "other",
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(id: &str, name: &str, created: &str) -> BaseModel {
+        BaseModel {
+            id: id.to_string(),
+            name: name.to_string(),
+            kind: "vision".to_string(),
+            params: None,
+            architecture: None,
+            quantization: None,
+            dtype: None,
+            context_tokens: None,
+            layers: None,
+            hidden_size: None,
+            heads: None,
+            kv_heads: None,
+            vocab_size: None,
+            notes: String::new(),
+            created_at: created.to_string(),
+        }
+    }
+
+    fn db() -> Db {
+        Db {
+            assets: vec![],
+            sources: vec![],
+            models: vec![],
+            rewards: vec![],
+            datasets: vec![],
+            runs: vec![],
+            deployment: None,
+        }
+    }
+
+    #[test]
+    fn duplicate_names_collapse_keeping_the_oldest() {
+        let mut db = db();
+        db.models = vec![
+            model("a", "Qwen3-VL-4B-Instruct", "2026-11-20T00:00:00Z"),
+            model("b", "Qwen3-VL-4B-Instruct", "2026-11-30T00:00:00Z"),
+            model("c", "other-model", "2026-11-30T00:00:00Z"),
+        ];
+        assert_eq!(dedupe_models(&mut db), 1);
+        assert_eq!(db.models[0].id, "a");
+        assert_eq!(db.models[1].name, "other-model");
+    }
+
+    #[test]
+    fn the_deployed_row_survives_even_when_it_is_newer() {
+        let mut db = db();
+        db.models = vec![
+            model("old", "Qwen3-VL-4B-Instruct", "2026-11-20T00:00:00Z"),
+            model("new", "Qwen3-VL-4B-Instruct", "2026-11-30T00:00:00Z"),
+        ];
+        db.deployment = Some(Deployment {
+            run_id: "r".into(),
+            adapter: "a".into(),
+            base_model: "Qwen3-VL-4B-Instruct".into(),
+            base_model_id: "new".into(),
+            deployed_at: "2026-12-01T00:00:00Z".into(),
+        });
+        assert_eq!(dedupe_models(&mut db), 1);
+        assert_eq!(db.models[0].id, "new");
+    }
+
+    #[test]
+    fn distinct_names_are_untouched() {
+        let mut db = db();
+        db.models = vec![
+            model("a", "one", "2026-11-20T00:00:00Z"),
+            model("b", "two", "2026-11-20T00:00:00Z"),
+        ];
+        assert_eq!(dedupe_models(&mut db), 0);
+        assert_eq!(db.models.len(), 2);
     }
 }

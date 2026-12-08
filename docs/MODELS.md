@@ -80,7 +80,8 @@ dataset from your parts and their views, then either:
 **Supervised** - one picture to one recorded program:
 
 ```bat
-set CADFORGE_TRAINER=python ml/train_vision.py
+set CADFORGE_TRAINER=python ml/train_grpo.py
+set CADFORGE_MODE=sft
 set CADFORGE_MODEL=models\qwen3-vl-4b
 run.cmd
 ```

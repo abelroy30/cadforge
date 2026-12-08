@@ -145,28 +145,23 @@ def main():
     if not user_prompt and (not image_path or not width or not height):
         fail("Provide either CADFORGE_IMAGE (+ WIDTH/HEIGHT) or CADFORGE_PROMPT")
 
-    adapter = os.environ.get("CADFORGE_ADAPTER") or str(
-        __import__("pathlib").Path("data") / "runs" / "adapter"
-    )
-    default_4bit = os.path.join("models", "qwen3-vl-4b-bnb4bit")
-    model_id = os.environ.get("CADFORGE_MODEL", default_4bit if os.path.isdir(default_4bit) else "Qwen/Qwen3-VL-4B-Instruct")
-    if not os.path.isdir(model_id):
-        # If CadForge passed an internal UUID, map to local pre-quantized 4-bit model if present
-        if len(model_id.split("-")) == 5 or "/" not in model_id:
-            model_id = default_4bit if os.path.isdir(default_4bit) else "Qwen/Qwen3-VL-4B-Instruct"
-        for candidate in [
-            default_4bit,
-            os.path.join("..", "models", "qwen3-vl-4b-bnb4bit"),
-            os.path.join("models", "qwen3-vl-4b"),
-            os.path.join("..", "models", "qwen3-vl-4b"),
-            r"D:\AI models\qwen3-vl-4b",
-        ]:
-            if os.path.isdir(candidate) and (
-                os.path.isfile(os.path.join(candidate, "model.safetensors")) or
-                os.path.isfile(os.path.join(candidate, "model-00001-of-00002.safetensors"))
-            ):
-                model_id = candidate
-                break
+    # Trust what the studio is told to pass, and nothing else. Deployment hands
+    # over the adapter path and the base model's *name*; when neither is set,
+    # the local pre-quantized folder is the only sensible default, and failing
+    # to find weights is the hub's problem to answer for. No hardcoded drives
+    # and no UUID guessing: the studio used to pass a registry UUID here, which
+    # is why this file once needed to detect one - the studio now passes names.
+    adapter = os.environ.get("CADFORGE_ADAPTER") or None
+    local_4bit = os.path.join("models", "qwen3-vl-4b-bnb4bit")
+    model_id = os.environ.get("CADFORGE_MODEL")
+    if not model_id:
+        model_id = local_4bit if os.path.isdir(local_4bit) else "Qwen/Qwen3-VL-4B-Instruct"
+    elif not os.path.isdir(model_id) and os.path.isdir(local_4bit):
+        log(
+            f"'{model_id}' is not a folder on this machine; "
+            f"using the local 4-bit weights at {local_4bit} instead"
+        )
+        model_id = local_4bit
 
     try:
         import torch
@@ -209,7 +204,7 @@ def main():
             bnb_4bit_compute_dtype=torch.bfloat16,
         )
 
-    if os.path.isdir(adapter):
+    if adapter and os.path.isdir(adapter):
         log(f"loading adapter {adapter}")
         from peft import PeftModel
 
@@ -223,7 +218,7 @@ def main():
         model = PeftModel.from_pretrained(base, adapter)
         source = f"{adapter}"
     else:
-        log(f"no adapter at {adapter}; using the base model")
+        log("no adapter configured; using the base model")
         processor = AutoProcessor.from_pretrained(model_id)
         kwargs = {"device_map": "auto", "attn_implementation": "sdpa"}
         if quant is not None:

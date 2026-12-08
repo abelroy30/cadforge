@@ -8,7 +8,7 @@ the data rather than the model.
 
 * **8 GB of VRAM cannot hold a 4B model in 16-bit.** It can hold a 4B model in
   4-bit with LoRA adapters, at short sequences and batch 1. That is what
-  `ml/train_vision.py` does.
+  `ml/train_grpo.py` does in `sft` mode.
 * **The studio gives you the data**, not the weights: a dataset manifest pairing
   each picture with the operations that make it.
 * **A model trained on a few hundred parts learns the format and common shapes.**
@@ -53,7 +53,7 @@ loaded, and how deploying an adapter finds the base it belongs to.
   with LoRA, it is already the default of `ml/train_grpo.py`, and it can read a
   dimension off a drawing - the one thing the geometric baseline cannot do.
 * `Qwen/Qwen2.5-VL-3B-Instruct` - the safe fallback if a 4B model is tight.
-* `Qwen/Qwen2-VL-2B-Instruct` - the default of `ml/train_vision.py`, and the right
+* `Qwen/Qwen2-VL-2B-Instruct` - the right
   size for a first end-to-end run while you are still finding your way.
 * `Qwen/Qwen3-VL-8B-Instruct` - better grounding, but it wants 16 GB to train.
 
@@ -105,13 +105,14 @@ Then either use the studio - register a base model, make a dataset, press
 set CADFORGE_DATASET=data\runs\<id>\dataset.json
 set CADFORGE_OUT=checkpoints\run1
 set CADFORGE_MODEL=Qwen/Qwen3-VL-4B-Instruct
-python ml\train_vision.py
+set CADFORGE_MODE=sft
+python ml\train_grpo.py
 ```
 
 The studio runs it for you by setting `CADFORGE_TRAINER`:
 
 ```
-set CADFORGE_TRAINER=python ml/train_vision.py
+set CADFORGE_TRAINER=python ml/train_grpo.py
 ```
 
 and passing `CADFORGE_DATASET`, `CADFORGE_OUT` and `CADFORGE_DATA` to it. That

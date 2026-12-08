@@ -231,7 +231,7 @@ scripts\setup-ml.cmd
 Then either run it in the studio:
 
 ```bat
-set CADFORGE_TRAINER=python ml/train_vision.py
+set CADFORGE_TRAINER=python ml/train_grpo.py
 run.cmd
 ```
 
@@ -479,7 +479,12 @@ score the studio's own reading and you are comparing it with itself; score a
 | `CADFORGE_VAL_PCT` | `10` | percent of pictures held out, clamped to 5–50. Read **where the manifest is built**, i.e. by the studio, not by the trainer |
 | `RUST_LOG` | `info` | log level |
 
-### Trainer (`ml/train_vision.py`)
+### Trainer (`ml/train_grpo.py`)
+
+The trainer has two modes, chosen by `CADFORGE_MODE`: `grpo` (default) is the
+reward-scored loop, `sft` is supervised fine-tuning. The variables below are
+the ones both modes read; the GRPO-specific ones are in the trainer's own
+docstring.
 
 | Variable | Default | Meaning |
 |---|---|---|

@@ -226,8 +226,8 @@ A run either simulates or delegates, and switching is one variable:
 
 1. **Built in** (`DefaultTrainer`) — walks the eight stages with visible ticks so
 the whole loop is observable in seconds. Used when `CADFORGE_TRAINER` is unset.
-2. **External** — `CADFORGE_TRAINER="python ml/train_vision.py"` runs that
-   command instead. The studio writes the manifest, then hands the trainer four
+2. **External** — `CADFORGE_TRAINER="python ml/train_grpo.py"` runs that
+   command instead (set `CADFORGE_MODE=sft` for supervised mode). The studio writes the manifest, then hands the trainer four
    variables and streams its output into the run log:
 
 | Variable | Value |

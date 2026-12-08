@@ -1,5 +1,7 @@
-$env:CADFORGE_PYTHON = "c:\Users\terminator\Desktop\Projects\CAD_AI\.venv\Scripts\python.exe"
-$env:CADFORGE_TRAINER = "c:\Users\terminator\Desktop\Projects\CAD_AI\.venv\Scripts\python.exe ml\train_vision.py"
-$env:CADFORGE_VISION = "c:\Users\terminator\Desktop\Projects\CAD_AI\.venv\Scripts\python.exe ml\predict.py"
-Remove-Item env:CUDA_VISIBLE_DEVICES -ErrorAction SilentlyContinue
+# Start the studio with the SFT trainer wired in. For the reward-scored loop,
+# set CADFORGE_MODE to "grpo" (the trainer's default) instead.
+$env:CADFORGE_MODE = "sft"
+$env:CADFORGE_TRAINER = "python ml\train_grpo.py"
+$env:CADFORGE_VISION = "python ml\predict.py"
+Remove-Item env:CUDA_VISIBLE_DEVICES -ErrorAction SilentlyRemove
 target\release\cadforge.exe --port 8787

@@ -31,6 +31,9 @@ if "%CADFORGE_DATASET%"=="" (
   exit /b 1
 )
 
+REM Supervised mode by default; set CADFORGE_MODE=grpo for the reward loop.
+if "%CADFORGE_MODE%"=="" set CADFORGE_MODE=sft
+
 if "%CADFORGE_DATA%"=="" set CADFORGE_DATA=%CD%
 if "%CADFORGE_OUT%"=="" set CADFORGE_OUT=%CD%\checkpoints\local
 if "%CADFORGE_EPOCHS%"=="" set CADFORGE_EPOCHS=3
@@ -48,7 +51,7 @@ echo out     : %CADFORGE_OUT%
 echo model   : %CADFORGE_MODEL%
 echo.
 
-"%PYTHON%" ml\train_vision.py
+"%PYTHON%" ml\train_grpo.py
 if errorlevel 1 (
   echo.
   echo Training failed. If it stopped on a missing package, run scripts\setup-ml.cmd.

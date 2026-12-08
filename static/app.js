@@ -333,6 +333,29 @@ function renderRuns() {
       dep.addEventListener("click", (e) => { e.stopPropagation(); deployRun(r.id); });
       row.append(dep);
     }
+    // A finished run can leave the list and the disk with one click. A queued
+    // or running run must be cancelled first, and the run the studio is
+    // serving must be undeployed first; the server enforces both, and the
+    // error surfaces below.
+    if (r.status === "succeeded" || r.status === "failed" || r.status === "cancelled") {
+      const del = el("button", "ghost mini", "Delete");
+      del.type = "button";
+      del.title = "Remove this run from the list and delete its files";
+      del.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        if (!confirm("Delete run \"" + r.name + "\" and its files?")) return;
+        del.disabled = true;
+        try {
+          await api("/api/runs/" + r.id, { method: "DELETE" });
+          if (activeRunId === r.id) { activeRunId = null; showRun(null); }
+          await refresh();
+        } catch (err) {
+          del.disabled = false;
+          alert(err.message || String(err));
+        }
+      });
+      row.append(del);
+    }
     row.addEventListener("click", () => { activeRunId = r.id; renderRuns(); showRun(r); loadRunHistory(r.id); });
     return row;
   });
@@ -1617,6 +1640,19 @@ async function loadRunHistory(runId) {
 }
 
 function showRun(run) {
+  if (!run) {
+    $("#run-pill").textContent = "no run selected";
+    $("#run-stage").textContent = "";
+    $("#run-bar").style.width = "0%";
+    $("#run-curve").textContent = "";
+    $("#run-curve").append(el("p", "hint small", "no run selected"));
+    $("#run-log").textContent = "";
+    $("#stage-list").querySelectorAll("li").forEach((li) => { li.className = ""; });
+    $("#run-note").textContent = "";
+    const c0 = $("#btn-cancel-run");
+    if (c0) c0.disabled = true;
+    return;
+  }
   $("#run-pill").textContent = run.status;
   $("#run-stage").textContent = run.stage + "  \u00b7  " + Math.round(run.progress * 100) + "%";
   $("#run-bar").style.width = Math.round(run.progress * 100) + "%";
@@ -1754,7 +1790,7 @@ function connectEvents() {
     if (i >= 0) STATE.runs[i] = run; else STATE.runs.push(run);
     renderRuns();
     if (!activeRunId || activeRunId === run.id) { activeRunId = run.id; showRun(run); }
-    if (autoDeployRunId === run.id && run.status === "finished") {
+    if (autoDeployRunId === run.id && run.status === "succeeded") {
       autoDeployRunId = null;
       deployRun(run.id);
       const hint = $("#quick-train-hint");

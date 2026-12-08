@@ -107,9 +107,13 @@ scripts\setup-ml.cmd
 then point the studio at the trainer:
 
 ```bat
-set CADFORGE_TRAINER=python ml/train_vision.py
+set CADFORGE_TRAINER=python ml/train_grpo.py
 run.cmd
 ```
+
+The trainer has two modes: the default is the reinforcement-learning loop
+(scored by the studio's rewards); `set CADFORGE_MODE=sft` switches it to
+plain supervised fine-tuning, which needs nothing from the studio over HTTP.
 
 Register a base model, build a dataset, press *Start training run*, and the log
 fills in live. The studio describes the dataset as picture/operation pairs and

@@ -11,6 +11,32 @@ they can be done incrementally and independently.
 
 ---
 
+## Progress
+
+* **0.1 CUDA torch** — done (torch 2.14.1+cu126, peft/accelerate/bitsandbytes
+  installed; `/api/system` reports `cuda: true`).
+* **0.2 commit pending diff** — done (`62cb95e`).
+* **0.3 honest stage checklist** — done: `/api/trainer` now reports the ladder
+  the run will actually walk (the single "External trainer" rung when
+  `CADFORGE_TRAINER` is set, instead of the simulation's eight).
+* **1.1 one trainer, two modes** — done: `ml/train_grpo.py` gained
+  `CADFORGE_MODE=sft` (the full `train_vision.py` behaviour, plus checkpoint
+  auto-resume, TensorBoard and live heartbeats); `ml/train_vision.py` is
+  deleted and every script/doc points at the merged file.
+* **1.3 predict.py trusts what it is told** — done: hardcoded directories and
+  UUID guessing removed; `CADFORGE_ADAPTER`/`CADFORGE_MODEL` decide, and the
+  studio now passes the base model's name (not its registry UUID).
+* **1.4 model registry reads the disk** — done: startup auto-discovers
+  `models/*/` with a `config.json` and registers what is not registered yet.
+* **1.6 run lifecycle: delete** — done: `DELETE /api/runs/{id}` (refused while
+  running or while deployed) plus a Delete button on finished runs. Pruning is
+  left as the only open end of this item.
+
+Remaining: 1.2 (view-capture consolidation), 1.5 (dataset copies → sources),
+the rest of P2.
+
+---
+
 ## P0 — unblock real training (do these first)
 
 ### 0.1 Install CUDA PyTorch
