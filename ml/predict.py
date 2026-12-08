@@ -145,9 +145,16 @@ def parse_program(text):
             continue
         if not isinstance(op, dict):
             continue
+        if isinstance(op.get("params"), dict):
+            for k, v in op.pop("params").items():
+                op.setdefault(k, v)
+        if "op" not in op and isinstance(op.get("type"), str):
+            op["op"] = op.pop("type")
         prof = op.get("profile")
         if isinstance(prof, dict) and "shape" not in prof:
-            if "points" in prof:
+            if "type" in prof and prof["type"] in ("polygon", "circle"):
+                prof["shape"] = prof.pop("type")
+            elif "points" in prof:
                 prof["shape"] = "polygon"
             elif "diameter" in prof or "radius" in prof:
                 prof["shape"] = "circle"
@@ -298,6 +305,11 @@ def main():
         )
         inputs = processor(text=[text], images=[image], return_tensors="pt")
     else:
+        content = [{"type": "text", "text": prompt_text}]
+        messages = [{"role": "user", "content": content}]
+        text = processor.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True
+        )
         inputs = processor(text=[text], return_tensors="pt")
     inputs = {k: v.to(model.device) for k, v in inputs.items()}
 
