@@ -10,7 +10,10 @@ The plan lives in `ARCHITECTURE.md`. This file is how to run it.
 `docs/CONCEPTS.md` (the vocabulary and the ideas) · `docs/GLOSSARY.md` (every
 file, and the dependency map) · `docs/PROJECT.md` (what it is and why) ·
 `docs/SUMMARY.md` (where it stands — verified, unverified, and what is known
-broken) · `docs/TRAINING.md` (fine-tuning on a small GPU).
+broken) · `docs/TRAINING.md` (fine-tuning on a small GPU) ·
+`docs/CODEBASE_ANALYSIS.md` (the current, verified state of the code — 40 routes,
+10 operation kinds, GRPO trainer, screenshots) · `docs/SIMPLIFICATION_PLAN.md`
+(the ordered plan to consolidate the pipeline).
 
 ## Run it
 
@@ -213,4 +216,17 @@ run.cmd, run.sh   start it and open the browser
 
 ```sh
 cargo test
+```
+
+---
+
+## ⚠️ Venv note (Dec 2025 cleanup)
+
+`.venv/` and `target/` (Rust build output) were deleted to free ~6 GB. To rebuild:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r ml\requirements.txt
+cargo build   # regenerates target/
 ```
