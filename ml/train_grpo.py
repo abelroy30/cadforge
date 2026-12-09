@@ -729,6 +729,25 @@ def sft_main():
                 text=texts, return_tensors="pt", padding=True,
                 truncation=True, max_length=max(max_len, 2048))
         labels = inputs["input_ids"].clone()
+        # Mask everything up to and including "<|im_start|>assistant\n" so 100%
+        # of the training gradient teaches the CAD JSON output rather than the
+        # static user prompt and SolidWorks command primer.
+        prompt_texts = [
+            processor.apply_chat_template(
+                row["messages"][:-1], tokenize=False, add_generation_prompt=True)
+            for row in batch
+        ]
+        if images:
+            prompt_inputs = processor(
+                text=prompt_texts, images=images, return_tensors="pt", padding=True,
+                truncation=False)
+        else:
+            prompt_inputs = processor(
+                text=prompt_texts, return_tensors="pt", padding=True,
+                truncation=True, max_length=max(max_len, 2048))
+        for b_idx in range(labels.shape[0]):
+            p_len = int(prompt_inputs["attention_mask"][b_idx].sum().item())
+            labels[b_idx, :p_len] = -100
         if image_token is not None:
             labels[labels == image_token] = -100
         for token_id in (
@@ -752,11 +771,16 @@ def sft_main():
     tb_dir = out_dir / "tb_logs"
     history_file = out_dir / "history.jsonl"
 
+    # For small datasets (< 64 pairs), scale gradient accumulation down so the
+    # adapter receives enough optimizer updates to actually learn the JSON schema.
+    eff_grad_accum = grad_accum if len(train_pairs) >= 64 else max(1, min(grad_accum, len(train_pairs) // 4))
+    eff_epochs = epochs if len(train_pairs) >= 64 else max(epochs, 5.0)
+
     args = TrainingArguments(
         output_dir=str(trainer_dir),
-        num_train_epochs=epochs,
+        num_train_epochs=eff_epochs,
         per_device_train_batch_size=batch,
-        gradient_accumulation_steps=grad_accum,
+        gradient_accumulation_steps=eff_grad_accum,
         learning_rate=learning_rate,
         bf16=torch.cuda.is_available(),
         tf32=torch.cuda.is_available(),

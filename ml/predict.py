@@ -132,7 +132,22 @@ def parse_program(text):
     try:
         program = json.loads(candidate_json)
     except json.JSONDecodeError as exc:
-        fail(f"the model's JSON did not parse ({exc})")
+        # Recover if model hit max_new_tokens mid-JSON after at least one complete op
+        last_op_end = candidate_json.rfind("}")
+        recovered = None
+        while last_op_end > 0:
+            try:
+                trial = candidate_json[: last_op_end + 1] + '],"units":"mm","version":1}'
+                recovered = json.loads(trial)
+                if isinstance(recovered.get("ops"), list) and recovered["ops"]:
+                    break
+            except Exception:
+                pass
+            last_op_end = candidate_json.rfind("}", 0, last_op_end)
+        if recovered and recovered.get("ops"):
+            program = recovered
+        else:
+            fail(f"the model's JSON did not parse ({exc})")
     if not program.get("ops"):
         fail("the model returned a program with no operations")
     program["version"] = int(program.get("version", 1))
@@ -151,6 +166,20 @@ def parse_program(text):
         if "op" not in op and isinstance(op.get("type"), str):
             op["op"] = op.pop("type")
         prof = op.get("profile")
+        if isinstance(prof, list) and prof and isinstance(prof[0], dict):
+            prof = prof[0]
+            op["profile"] = prof
+        if "op" not in op:
+            if "profile" in op and "distance" in op:
+                op["op"] = "extrude"
+            elif "positions" in op:
+                op["op"] = "hole_pattern"
+            elif "at" in op and "diameter" in op:
+                op["op"] = "hole"
+            elif "radius" in op:
+                op["op"] = "fillet"
+            elif "angle" in op and "profile" in op:
+                op["op"] = "revolve"
         if isinstance(prof, dict) and "shape" not in prof:
             if "type" in prof and prof["type"] in ("polygon", "circle"):
                 prof["shape"] = prof.pop("type")
@@ -315,7 +344,12 @@ def main():
 
     log("generating...")
     with torch.no_grad():
-        out = model.generate(**inputs, max_new_tokens=768, do_sample=False)
+        out = model.generate(
+            **inputs,
+            max_new_tokens=512,
+            do_sample=False,
+            repetition_penalty=1.15,
+        )
     answer = processor.batch_decode(
         out[:, inputs["input_ids"].shape[1] :], skip_special_tokens=True
     )[0]
