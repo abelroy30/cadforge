@@ -33,6 +33,12 @@ if not defined CADFORGE_TRAINER (
 echo   Starting cadforge. A browser window will open by itself.
 echo   Keep this window open while you work. Press Ctrl+C to stop.
 echo.
+tasklist /FI "IMAGENAME eq cadforge.exe" 2>nul | find /I "cadforge.exe" >nul
+if not errorlevel 1 (
+  echo   Stopping existing cadforge.exe instance on port 8787...
+  taskkill /F /IM cadforge.exe >nul 2>nul
+  ping -n 2 127.0.0.1 >nul
+)
 target\release\cadforge.exe %*
 echo.
 echo   cadforge has stopped.

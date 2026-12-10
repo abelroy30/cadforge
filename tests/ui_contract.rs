@@ -407,7 +407,7 @@ fn every_tab_can_be_reached() {
             "no tabs on the {panel} panel"
         );
     }
-    for tab in ["files", "activity", "runs", "inspect", "rewards", "train"] {
+    for tab in ["files", "datasets", "activity", "runs", "generate", "rewards", "train"] {
         let n = tabs.iter().filter(|t| *t == tab).count();
         assert!(
             n >= 2,

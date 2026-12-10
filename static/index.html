@@ -19,86 +19,78 @@
   <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.86 2.86l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.86-2.86l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.86-2.86l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.86 2.86l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></symbol>
+  <symbol id="i-wand" viewBox="0 0 24 24"><path d="M15 4V2M15 10V8M11 6h2M17 6h2M6 21l9-9"/><path d="M19 12l.6 1.4L21 14l-1.4.6L19 16l-.6-1.4L17 14l1.4-.6z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.8 19 12 7 19.2z"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></symbol>
+  <symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/><path d="M8.5 11h5"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></symbol>
 </svg>
 
 <header class="topbar">
-  <div class="brand"><span class="mark" aria-hidden="true"></span><strong>cadforge</strong><span class="tag">CAD + AI studio</span></div>
+  <div class="brand"><span class="mark" aria-hidden="true"></span><strong>cadforge</strong><span class="tag">CAD + AI</span>
+    <nav class="tabs topbar-nav" id="left-tabs" role="tablist" aria-label="Library, datasets, activity and runs">
+      <button type="button" class="tab on" data-panel="left" data-tab="datasets" title="Unified Library, CAD Database Scanner, and Engram Datasets">Library &amp; Datasets</button>
+      <button type="button" class="tab" data-panel="left" data-tab="files" title="Quick file uploads and indexed artifacts">Files</button>
+      <button type="button" class="tab" data-panel="left" data-tab="activity" title="What the studio is doing right now">Activity</button>
+      <button type="button" class="tab" data-panel="left" data-tab="runs" title="Training runs and checkpoints">Runs</button>
+    </nav>
+  </div>
   <div class="topbar-right">
-    <button type="button" class="ghost mini" id="btn-compare-io" title="Open side-by-side Input vs Generated Output comparison window">Compare Input / Output</button>
+    <button type="button" class="ghost mini" id="btn-compare-io" title="Open side-by-side Input vs Generated Output comparison window">
+      <svg class="ic" aria-hidden="true"><use href="#i-box"></use></svg>Compare</button>
     <button type="button" class="ghost mini" id="btn-tensorboard" title="Launch TensorBoard to inspect training loss and progression graphs">TensorBoard</button>
-    <span class="pill" id="gpu-pill" title="Hardware acceleration: NVIDIA RTX 3070 (8GB VRAM) with TF32 and SDPA">RTX 3070 8GB &middot; TF32/SDPA</span>
-    <span class="pill" id="trainer-pill" title="PyTorch Vision Trainer with Ampere acceleration">trainer: vision (TF32)</span>
+    <button type="button" class="icon-btn" id="btn-settings" title="Settings &amp; integrations — rewards, scoring and system info" aria-label="Open settings">
+      <svg class="ic" aria-hidden="true"><use href="#i-gear"></use></svg></button>
+    <span class="pill" id="gpu-pill" title="Hardware acceleration">checking GPU…</span>
+    <span class="pill" id="trainer-pill" title="Active trainer backend">trainer…</span>
     <span class="pill" id="conn-pill" data-state="connecting"><i></i><span>connecting</span></span>
   </div>
 </header>
 
 <main class="workspace">
 
-  <!-- LEFT: files, then everything the studio has read out of them. -->
-  <aside class="panel left" aria-label="Files and artifacts">
-    <nav class="tabs" id="left-tabs" role="tablist" aria-label="Files, datasets, activity and runs">
-      <button type="button" class="tab on" data-panel="left" data-tab="files" title="Folders, files, artifacts and datasets">Files</button>
-      <button type="button" class="tab" data-panel="left" data-tab="datasets" title="Manage dataset folders, run SolidWorks automated extraction, and browse the visual CAD album">Datasets</button>
-      <button type="button" class="tab" data-panel="left" data-tab="activity" title="What the studio is doing right now, and how much is on disk">Activity</button>
-      <button type="button" class="tab" data-panel="left" data-tab="runs" title="Training runs and what came of them">Runs</button>
-    </nav>
+  <!-- LEFT: unified Library / Datasets, Files, Activity, Runs (controlled from top bar). -->
+  <aside class="panel left" aria-label="Files and datasets">
 
     <section data-tab="files" class="card">
-      <div class="card-head"><h2>Data folders</h2></div>
-      <p class="hint">Point the studio at a folder of parts, drawings and pictures. Files are read
-        where they are: nothing is copied, and your files are never touched.</p>
+      <div class="card-head"><h2>Add data</h2></div>
+      <p class="hint">Point the studio at a folder of parts, drawings and pictures, or add single
+        files. Files are read where they are: nothing is copied and nothing is touched.</p>
       <div class="source-add">
-        <input type="text" id="source-path" placeholder="/path/to/your/parts" spellcheck="false"
+        <input type="text" id="source-path" placeholder="C:\path\to\your\parts" spellcheck="false"
                title="The full path of a folder. Absolute, because a relative path would mean a different folder every time it was scanned." />
         <button type="button" class="primary" id="btn-source"
                 title="Add this folder and index what is in it now">Add folder</button>
       </div>
       <div class="list" id="source-list"></div>
       <p class="hint small" id="source-count">no folders yet</p>
-    </section>
-
-    <section data-tab="files" class="card">
-      <div class="card-head"><h2>Add files</h2></div>
-      <p class="hint">For one or two files: click a lane to browse, or drop files on it. A whole library
-        belongs in the folders above.</p>
-      <div class="card-foot">
-        <button type="button" class="ghost" id="btn-one-file"
-                title="Open a single part or drawing, and watch the studio read it step by step">Open one part or drawing&hellip;</button>
-      </div>
       <div class="lanes">
         <button type="button" class="lane" id="lane-sldworks" data-lane="sldworks"
                 title="SolidWorks parts, assemblies and drawings. Their parameters and references are read directly; the feature tree is exported from SolidWorks itself.">
           <span class="lane-top"><svg class="ic" aria-hidden="true"><use href="#i-cad"></use></svg><span class="lane-title">SolidWorks / CAD</span><span class="lane-ext">.sldprt .sldasm .slddrw</span></span>
-          <span class="lane-hint">parts, assemblies and drawings: the studio reads their parameters and references</span>
+          <span class="lane-hint">parts, assemblies and drawings</span>
         </button>
         <button type="button" class="lane" id="lane-step" data-lane="step"
                 title="Neutral CAD files. The build history is reconstructed from the geometry's B-rep.">
           <span class="lane-top"><svg class="ic" aria-hidden="true"><use href="#i-step"></use></svg><span class="lane-title">STEP / STP</span><span class="lane-ext">.step .stp</span></span>
-          <span class="lane-hint">neutral CAD: the studio reconstructs the build history from the geometry</span>
+          <span class="lane-hint">neutral CAD, history rebuilt from geometry</span>
         </button>
         <button type="button" class="lane" id="lane-image" data-lane="image"
                 title="Pictures of finished parts. These are the inputs the vision side learns from.">
           <span class="lane-top"><svg class="ic" aria-hidden="true"><use href="#i-image"></use></svg><span class="lane-title">Images</span><span class="lane-ext">.png .jpg .jpeg .bmp .webp</span></span>
-          <span class="lane-hint">pictures of finished parts, for the vision side</span>
+          <span class="lane-hint">pictures of finished parts</span>
         </button>
+      </div>
+      <div class="card-foot">
+        <button type="button" class="ghost" id="btn-one-file"
+                title="Open a single part or drawing, and watch the studio read it step by step">Open one part or drawing&hellip;</button>
       </div>
     </section>
 
-    <section data-tab="activity" class="card">
-      <div class="card-head"><h2>Activity</h2>
-        <button type="button" class="ghost mini" id="btn-clear-activity" title="Clear this view. Nothing is deleted - it is only a window on what is happening.">Clear</button></div>
-      <div class="list activity" id="activity-list"></div>
-    </section>
-
-    <section data-tab="activity" class="card">
-      <div class="card-head"><h2>Storage</h2>
-        <button type="button" class="ghost mini" id="btn-storage" title="Measure the data and the models again">Measure</button></div>
-      <div id="storage-box"><p class="hint">measuring&hellip;</p></div>
-    </section>
-
-    <section data-tab="files" class="card">
+    <section data-tab="files" class="card grow">
       <div class="card-head"><h2>Artifacts</h2></div>
-      <p class="hint">Tick artifacts to build a dataset. Click a row to inspect it.</p>
+      <p class="hint">Tick artifacts to build a dataset. Click a row to inspect it in the viewport.</p>
       <div class="chips" id="asset-filters">
         <button type="button" class="chip on" data-filter="all" title="Show every artifact">All</button>
         <button type="button" class="chip" data-filter="sldworks" title="Show only SolidWorks documents">CAD</button>
@@ -110,23 +102,36 @@
       </div>
       <div class="list" id="asset-list"></div>
       <div class="card-foot">
-        <button type="button" class="ghost" id="btn-dataset" title="Make a dataset from the artifacts you have ticked">New dataset from selected</button>
+        <button type="button" class="primary" id="btn-dataset" title="Make a dataset from the artifacts you have ticked">New dataset from selected</button>
       </div>
     </section>
 
     <section data-tab="files" class="card">
-      <div class="card-head"><h2>Datasets</h2></div>
+      <div class="card-head"><h2>Saved datasets</h2></div>
       <div class="list" id="dataset-list"></div>
     </section>
 
-    <section data-tab="runs" class="card grow">
-      <div class="card-head"><h2>Runs</h2></div>
-      <div class="list" id="run-list"></div>
+    <section data-tab="activity" class="card grow">
+      <div class="card-head"><h2>Activity</h2>
+        <button type="button" class="ghost mini" id="btn-clear-activity" title="Clear this view. Nothing is deleted - it is only a window on what is happening.">Clear</button></div>
+      <div class="list activity" id="activity-list"></div>
+    </section>
+
+    <section data-tab="activity" class="card">
+      <div class="card-head"><h2>Storage</h2>
+        <button type="button" class="ghost mini" id="btn-storage" title="Measure the data and the models again">Measure</button></div>
+      <div id="storage-box"><p class="hint">measuring&hellip;</p></div>
     </section>
 
     <section data-tab="datasets" class="card">
-      <div class="card-head"><h2>Dataset Folders</h2>
-        <button type="button" class="primary mini" id="btn-open-album" title="Open visual Album browser to inspect parts, assemblies, 6-8 views, and build datasets">Browse Album</button></div>
+      <div class="card-head"><h2>Visual album</h2>
+        <button type="button" class="primary mini" id="btn-open-album" title="Open visual Album browser to inspect parts, assemblies, 6-8 views, and build datasets">Browse album</button></div>
+      <p class="hint">A gallery of every indexed part and assembly: 6–8 views each, with the
+        extracted program when there is one.</p>
+    </section>
+
+    <section data-tab="datasets" class="card">
+      <div class="card-head"><h2>Dataset folders</h2></div>
       <p class="hint">Add or remove entire folders of CAD parts, assemblies, and multi-angle snapshots.</p>
       <div class="source-add">
         <input type="text" id="ds-folder-path" placeholder="C:\path\to\solidworks\parts" spellcheck="false" title="Absolute path of a CAD folder to add" />
@@ -135,8 +140,8 @@
       <div class="list" id="ds-folder-list"></div>
     </section>
 
-    <section data-tab="datasets" class="card">
-      <div class="card-head"><h2>SolidWorks Auto-Extractor</h2></div>
+    <details class="card adv" data-tab="datasets">
+      <summary>SolidWorks auto-extractor <span class="hint small">— complex integration, expand to use</span></summary>
       <p class="hint">Automatically open .sldprt/.sldasm in SolidWorks, extract Feature Tree / Mates + parameters, export STEP, and capture 6-8 views.</p>
       <div class="run-form">
         <label>Source CAD folder<input type="text" id="sw-extract-in" placeholder="C:\Users\terminator\Desktop\Projects\CAD_AI\data\dataset_1000parts" spellcheck="false" title="Folder containing .sldprt and .sldasm files" /></label>
@@ -144,55 +149,104 @@
         <button type="button" class="primary" id="btn-sw-extract" title="Launch SolidWorks automated extraction on the source folder">Extract via SolidWorks</button>
       </div>
       <pre class="console" id="sw-extract-log"></pre>
+    </details>
+
+    <section data-tab="datasets" class="card">
+      <div class="card-head"><h2>CAD Scanner &amp; Engram DB</h2>
+        <button type="button" class="primary mini" id="btn-cad-scan" title="Recursively scan all configured folders and web URLs for extractable STEP/SolidWorks/SolidCraft/FreeCAD files">Scan &amp; Extract</button>
+      </div>
+      <p class="hint">Set a default database storage path, add multiple recursive folders or GitHub/CAD URLs (mesh-only STL/OBJ files are automatically filtered out), and optimize the Engram lookup table.</p>
+      <div class="source-add">
+        <input type="text" id="cad-db-root" value="E:\CAD_DATABASE" spellcheck="false" title="Default storage directory for the extracted CAD database and Engram table" />
+        <button type="button" id="btn-cad-db-save" title="Save this path as the default CAD database location">Set DB</button>
+      </div>
+      <div class="source-add">
+        <input type="text" id="cad-scan-folder" placeholder="C:\path\to\master\cad_folder" spellcheck="false" title="Add a local folder (all subfolders will be swept recursively)" />
+        <button type="button" id="btn-cad-add-folder" title="Add folder to recursive scan list">Add Dir</button>
+      </div>
+      <div class="list" id="cad-scan-folders"></div>
+      <div class="source-add">
+        <input type="text" id="cad-scan-url" placeholder="github.com/owner/cad-repo" spellcheck="false" title="Add a GitHub repo or CAD archive URL to fetch and scan" />
+        <button type="button" id="btn-cad-add-url" title="Add GitHub or CAD URL to scan list">Add URL</button>
+      </div>
+      <div class="list" id="cad-scan-urls"></div>
+      <div class="source-add">
+        <input type="text" id="engram-query" placeholder="Search Engram (e.g. gear, bracket, extrude)" spellcheck="false" title="Search extracted parts and assemblies in the Engram lookup table" />
+        <button type="button" id="btn-engram-search" title="Search CAD Engram lookup table">Lookup</button>
+        <button type="button" id="btn-engram-optimize" title="Deduplicate and streamline the Engram lookup table">Optimize</button>
+      </div>
+      <div class="progress-wrap">
+        <div class="progress"><div class="bar" id="cad-scan-bar"></div></div>
+        <div class="stage" id="cad-scan-stage">ready</div>
+      </div>
+      <pre class="console" id="cad-scan-log"></pre>
+      <div class="list" id="engram-results"></div>
     </section>
 
     <section data-tab="datasets" class="card grow">
-      <div class="card-head"><h2>Saved Datasets</h2></div>
+      <div class="card-head"><h2>Manage datasets</h2></div>
       <div class="list" id="ds-manage-list"></div>
+    </section>
+
+    <section data-tab="runs" class="card grow">
+      <div class="card-head"><h2>Runs</h2></div>
+      <div class="list" id="run-list"></div>
     </section>
 
   </aside>
 
-  <!-- CENTRE: the 3D viewport always owns this column and fills it. -->
+  <!-- CENTRE: compact 3D viewport + embedded TensorBoard directly below it. -->
+  <div class="center-col">
   <section class="viewport" id="viewport">
     <canvas id="scene"></canvas>
 
     <div class="vp-toolbar">
-      <button type="button" class="tool active" data-view="shaded" title="Draw the part as solid surfaces">Shaded</button>
-      <button type="button" class="tool" data-view="wire" title="Draw only the edges, so the structure is visible">Wire</button>
-      <button type="button" class="tool" data-view="both" title="Draw the surfaces with their edges on top">Both</button>
+      <button type="button" class="tool active" data-view="shaded" title="Draw the part as solid surfaces (1)">Shaded</button>
+      <button type="button" class="tool" data-view="wire" title="Draw only the edges, so the structure is visible (2)">Wire</button>
+      <button type="button" class="tool" data-view="both" title="Draw the surfaces with their edges on top (3)">Both</button>
       <span class="sep"></span>
-      <button type="button" class="tool" id="btn-fit" title="Frame the part in the window"><svg class="ic" aria-hidden="true"><use href="#i-fit"></use></svg>Fit</button>
-      <button type="button" class="tool" id="btn-grid" title="Show or hide the ground grid"><svg class="ic" aria-hidden="true"><use href="#i-grid"></use></svg>Grid</button>
+      <button type="button" class="tool" id="btn-fit" title="Frame the part in the window (F)"><svg class="ic" aria-hidden="true"><use href="#i-fit"></use></svg>Fit</button>
+      <button type="button" class="tool" id="btn-grid" title="Show or hide the ground grid (G)"><svg class="ic" aria-hidden="true"><use href="#i-grid"></use></svg>Grid</button>
       <span class="sep"></span>
-      <button type="button" class="tool tool-primary" id="btn-capture" title="Render four views of the part and keep them as pictures paired with it"><svg class="ic" aria-hidden="true"><use href="#i-camera"></use></svg>Capture views</button>
-      <button type="button" class="tool" id="btn-drawing" title="Lay the four views out on a drawing sheet with a title block"><svg class="ic" aria-hidden="true"><use href="#i-draw"></use></svg>Export drawing</button>
+      <button type="button" class="tool" id="btn-drawing" title="Lay the views out on a drawing sheet with a title block"><svg class="ic" aria-hidden="true"><use href="#i-draw"></use></svg>Drawing</button>
     </div>
 
     <div class="view-strip" id="view-strip"></div>
     <div class="vp-readout" id="readout">no part loaded</div>
+
+    <div class="vp-prompt-bar">
+      <input type="text" id="vp-prompt" placeholder="Type CAD prompt (e.g. 24 teeth spur gear, 4 wheel robot chassis)..." spellcheck="false" title="Prompt or comment to generate CAD geometry directly from Engram + Math + AI" />
+      <button type="button" class="primary mini" id="vp-generate" title="Generate CAD geometry and STEP code from prompt">Generate</button>
+    </div>
 
     <div class="dropzone" id="dropzone">
       <div>Drop CAD files, STEP or images here to upload<span class="dz-sub">drop many at once — the lane is read from the extension</span></div>
     </div>
   </section>
 
-  <!-- RIGHT: what the selection is, the vision test, and training. -->
-  <aside class="panel right" aria-label="Inspector and training">
-    <nav class="tabs" id="right-tabs" role="tablist" aria-label="Inspect, rewards and training">
-      <button type="button" class="tab" data-panel="right" data-tab="inspect" title="What the selected artifact is, and the picture-to-steps test">Inspect</button>
-      <button type="button" class="tab" data-panel="right" data-tab="rewards" title="What a training run is paid for, and why">Rewards</button>
-      <button type="button" class="tab on" data-panel="right" data-tab="train" title="Models, the training run and deploying what came of it">Train</button>
+  <section class="tb-dock" aria-label="Embedded TensorBoard and Training Controls">
+    <div class="tb-header">
+      <span class="hint small" style="margin:0;"><strong>TensorBoard</strong> &amp; Live Training Progression</span>
+      <div class="tb-header-actions">
+        <button type="button" class="primary mini" id="btn-float-train" title="Start 1-Click Training &amp; Build N-gram / Deploy Model">&#x26A1; Train</button>
+        <button type="button" class="ghost mini" id="btn-open-rewards" title="Configure training rewards and scoring weights">Rewards</button>
+        <button type="button" class="ghost mini" id="btn-tb-embed" title="Start or refresh embedded TensorBoard view">Load TensorBoard</button>
+      </div>
+    </div>
+    <iframe class="tb-frame" id="tb-frame" title="TensorBoard live training graphs"></iframe>
+  </section>
+  </div>
+
+  <!-- RIGHT: Generate & Train (Inspect tab removed; artifact details collapsed below). -->
+  <aside class="panel right" aria-label="Generation and training">
+    <nav class="tabs" id="right-tabs" role="tablist" aria-label="Generate and train">
+      <button type="button" class="tab on" data-panel="right" data-tab="generate" title="Prompt, STEP/code or picture to CAD — generate operations and rebuild">Generate</button>
+      <button type="button" class="tab" data-panel="right" data-tab="train" title="Models, the training run and deploying what came of it">Train</button>
     </nav>
 
-    <section data-tab="inspect" class="card">
-      <div class="card-head"><h2 id="inspector-title">Inspector</h2></div>
-      <div id="props"><p class="hint">Select an artifact to see what is inside it.</p></div>
-    </section>
-
-    <section data-tab="inspect" class="card">
-      <div class="card-head"><h2>Picture &amp; Prompt to CAD</h2></div>
-      <p class="hint">Upload a picture, write a text prompt, or combine both to generate CAD operations and rebuild 3D geometry.</p>
+    <section data-tab="generate" class="card grow">
+      <div class="card-head"><h2>Code, Engram &amp; Picture to CAD</h2></div>
+      <p class="hint">Generate directly from prompt/STEP/Engram lookup, or optionally attach a picture.</p>
       <div class="quick-samples">
         <span class="hint small">Quick test:</span>
         <button type="button" class="primary mini" id="btn-vision-upload" title="Upload a CAD picture or screenshot from your computer">Upload picture&hellip;</button>
@@ -203,15 +257,20 @@
       <div class="vision-drop" id="vision-drop" role="button" tabindex="0"
            title="Choose one or more pictures of a part, or drop them here">
         <svg class="ic" aria-hidden="true"><use href="#i-image"></use></svg>
-        <span>Click to choose picture(s), or drop them here - one or several</span>
+        <span>Optional: click or drop picture(s) here</span>
       </div>
       <div id="vision-thumbs" style="display:none;gap:6px;flex-wrap:wrap;margin:6px 0;"></div>
       <canvas id="vision-canvas" width="256" height="256"></canvas>
-      <label class="hint small" for="vision-prompt" style="display:block;margin-top:6px;">Design prompt (optional if picture is uploaded, or use prompt alone)</label>
-      <textarea id="vision-prompt" rows="2" style="width:100%;margin:4px 0 8px;background:#0a0e13;color:#e2e8f0;border:1px solid #263140;border-radius:6px;padding:6px 8px;font-size:12px;" placeholder="e.g. 60x40x8mm steel plate with 4 corner M6 holes and 2mm fillets"></textarea>
-      <button type="button" class="primary" id="vision-run" title="Generate CAD operations from the uploaded picture and/or text prompt">Generate CAD steps</button>
-      <div class="status" id="vision-status">upload a picture or enter a prompt</div>
+      <label class="hint small" for="vision-prompt" style="display:block;margin-top:6px;">Design prompt</label>
+      <textarea id="vision-prompt" rows="2" placeholder="e.g. 24 teeth module 2.0 spur gear or 60x40x8mm steel plate"></textarea>
+      <button type="button" class="primary wide" id="vision-run" title="Generate CAD operations from prompt, Engram lookup, and optional picture">
+        <svg class="ic" aria-hidden="true"><use href="#i-wand"></use></svg>Generate CAD steps</button>
+      <div class="status" id="vision-status">enter a prompt or upload a picture</div>
       <div id="vision-result"></div>
+      <details class="adv" style="margin-top:8px;">
+        <summary id="inspector-title">Selected Artifact Details</summary>
+        <div id="props" style="padding:8px 12px;"><p class="hint">Select an artifact to see its details.</p></div>
+      </details>
     </section>
 
     <section data-tab="train" class="card">
@@ -221,36 +280,16 @@
       <div class="list" id="model-list"></div>
     </section>
 
-    <section data-tab="rewards" class="card">
-      <div class="card-head"><h2>Rewards</h2>
-        <button type="button" class="ghost mini" id="btn-reward" title="Add another term to what a run is paid for">Add</button></div>
-      <p class="hint">What a training run is paid for. A switched-off reward keeps its settings but
-        does not vote.</p>
-      <div class="list" id="reward-list"></div>
-      <p class="hint small" id="reward-count"></p>
-      <div class="section-label">Try it on a part</div>
-      <p class="hint small">Score the studio's own reading of a part and see what each reward
-        contributes.</p>
-      <select id="sel-reward-asset" title="A STEP part or a SolidWorks export to score against"></select>
-      <button type="button" class="ghost mini" id="btn-reward-preview" title="Score this part and show the working">Score it</button>
-      <div id="reward-preview"></div>
-    </section>
-
     <section data-tab="train" class="card grow">
-      <div class="card-head"><h2>Training</h2>
-        <span class="pill small" id="run-pill">idle</span></div>
-      <div class="system" id="system-status"></div>
-      <div class="card-foot">
-        <button type="button" class="ghost mini" id="btn-refresh-system" title="Check this machine's graphics card, Python and trainer again"><svg class="ic" aria-hidden="true"><use href="#i-refresh"></use></svg>Refresh system</button>
-      </div>
       <div class="quick-train-box">
-        <button type="button" class="primary" id="btn-quick-train" title="1-Click: Auto-select dataset, run Ampere-accelerated training, and auto-deploy the adapter">&#x26A1; 1-Click Train &amp; Deploy</button>
+        <button type="button" class="primary wide" id="btn-quick-train" title="1-Click: Auto-select dataset, run Ampere-accelerated training, and auto-deploy the adapter">&#x26A1; 1-Click Train &amp; Deploy</button>
         <p class="hint small" id="quick-train-hint">Auto-trains Qwen3-VL-4B on RTX 3070 with TF32 &amp; SDPA</p>
       </div>
       <div class="run-form">
         <label>Base model<select id="sel-model"></select></label>
         <label>Dataset<select id="sel-dataset"></select></label>
-        <button type="button" class="primary" id="btn-run" title="Start a training run on the selected model and dataset">Start training run</button>
+        <button type="button" class="primary wide" id="btn-run" title="Start a training run on the selected model and dataset">
+          <svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg>Start training run</button>
       </div>
       <div class="progress-wrap">
         <div class="progress"><div class="bar" id="run-bar"></div></div>
@@ -258,7 +297,10 @@
       </div>
       <div class="curve" id="run-curve" title="The reward the run is being paid, step by step. The moving average is what the convergence test watches."></div>
       <p class="verdict-line" id="run-note" title="What the trainer concluded, in its own words."></p>
-      <div class="run-actions"><button type="button" class="ghost mini" id="btn-cancel-run" title="Stop the run that is going">Cancel run</button></div>
+      <div class="run-actions">
+        <span class="pill small" id="run-pill">idle</span>
+        <button type="button" class="ghost mini" id="btn-cancel-run" title="Stop the run that is going">Cancel run</button>
+      </div>
       <div class="deploy">
         <div class="deploy-head">
           <span class="hint small" id="deploy-state" title="Which run's adapter the studio is serving, if any">nothing deployed</span>
@@ -267,8 +309,11 @@
         <p class="hint small">Deploy makes a finished run answer picture-to-steps. A run that trained nothing
           has nothing to serve, and the studio will say so rather than pretend.</p>
       </div>
-      <ol class="stages" id="stage-list"></ol>
-      <pre class="console" id="run-log"></pre>
+      <details class="adv">
+        <summary>Run stages &amp; log</summary>
+        <ol class="stages" id="stage-list"></ol>
+        <pre class="console" id="run-log"></pre>
+      </details>
     </section>
 
   </aside>
@@ -277,6 +322,49 @@
 
 <input type="file" id="file-input" multiple hidden />
 <input type="file" id="vision-input" accept="image/*" multiple hidden />
+
+<!-- Settings & integrations — rewards, scoring and system, out of the way of the daily jobs. -->
+<div class="modal-backdrop" id="settings-modal" hidden>
+  <div class="modal-window settings-window" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-head">
+      <h2 id="settings-title">Settings &amp; integrations</h2>
+      <div class="modal-actions">
+        <button type="button" class="ghost mini" id="btn-settings-close" title="Close settings">Close</button>
+      </div>
+    </div>
+    <div class="panel settings">
+      <nav class="tabs" role="tablist" aria-label="Settings sections">
+        <button type="button" class="tab on" data-panel="settings" data-tab="rewards" title="What a training run is paid for, and a scoring test on one part">Rewards &amp; scoring</button>
+        <button type="button" class="tab" data-panel="settings" data-tab="system" title="This machine's graphics card, Python and trainer">System &amp; GPU</button>
+      </nav>
+
+      <section data-tab="rewards" class="card grow">
+        <div class="card-head"><h2>Rewards</h2>
+          <button type="button" class="ghost mini" id="btn-reward" title="Add another term to what a run is paid for">Add</button></div>
+        <p class="hint">What a training run is paid for. A switched-off reward keeps its settings but
+          does not vote.</p>
+        <div class="list" id="reward-list"></div>
+        <p class="hint small" id="reward-count"></p>
+        <div class="section-label">Try it on a part</div>
+        <p class="hint small">Score the studio's own reading of a part and see what each reward
+          contributes.</p>
+        <div class="inline-row">
+          <select id="sel-reward-asset" title="A STEP part or a SolidWorks export to score against"></select>
+          <button type="button" class="ghost mini" id="btn-reward-preview" title="Score this part and show the working">Score it</button>
+        </div>
+        <div id="reward-preview"></div>
+      </section>
+
+      <section data-tab="system" class="card grow">
+        <div class="card-head"><h2>System</h2>
+          <button type="button" class="ghost mini" id="btn-refresh-system" title="Check this machine's graphics card, Python and trainer again"><svg class="ic" aria-hidden="true"><use href="#i-refresh"></use></svg>Refresh</button></div>
+        <p class="hint">What this machine can do for training. GPU, Python and the trainer are
+          checked here; the status pills in the top bar echo the result.</p>
+        <div class="system" id="system-status"></div>
+      </section>
+    </div>
+  </div>
+</div>
 
 <!-- Separate Input vs Generated Output Comparison Window -->
 <div class="modal-backdrop" id="compare-modal" hidden>

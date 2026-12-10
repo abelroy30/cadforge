@@ -39,7 +39,7 @@ def load_commands(model_dir=None) -> list[dict]:
 
 
 def build_primer(model_dir=None, max_commands: int = 10) -> str:
-    """Compact prompt primer summarizing top SolidWorks ops, hit rates, and contexts."""
+    """Compact prompt primer summarizing top SolidWorks ops, hit rates, and SolidCraft MCP."""
     cmds = load_commands(model_dir)[:max_commands]
     if not cmds:
         return ""
@@ -49,4 +49,16 @@ def build_primer(model_dir=None, max_commands: int = 10) -> str:
         lines.append(
             f"- {c.get('cadforge_op')} [{c.get('usage_hit_rate_pct', 0):.0f}%, {where}]: {c.get('ui_name')}"
         )
+    sc_candidates = [
+        Path(model_dir) / "solidcraft_commands_db.json" if model_dir else None,
+        Path("data/solidcraft_commands_db.json"),
+        Path(__file__).resolve().parent.parent / "data" / "solidcraft_commands_db.json",
+    ]
+    for sc in sc_candidates:
+        if sc and sc.is_file():
+            lines.append(
+                "SolidCraft MCP target: mm/deg units, XY base plane (+Z extrude), "
+                "batch stages (sketch -> solid.extrude -> solid.fillet/shell -> solid.hole/pattern -> measure)."
+            )
+            break
     return "\n".join(lines)

@@ -959,6 +959,105 @@ async fn predict(
 /// object shaped like `vision::Inference` (at minimum `steps` and `program`) as
 /// JSON on stdout. That is the only contract, so a script, a Python process or
 /// a compiled binary all plug in the same way.
+async fn try_vision_server(
+    cmd: &str,
+    adapter: Option<&str>,
+    model: Option<&str>,
+    image_path: Option<&std::path::Path>,
+    w: usize,
+    h: usize,
+    prompt: Option<&str>,
+    manifest: Option<&std::path::Path>,
+) -> Option<Result<crate::vision::Inference, String>> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    if std::env::var("CADFORGE_VISION_PERSIST").ok().as_deref() == Some("0") {
+        return None;
+    }
+    let url = match std::env::var("CADFORGE_VISION_URL") {
+        Ok(v) if !v.trim().is_empty() => v,
+        _ if cmd.contains("predict.py") => "http://127.0.0.1:8788/predict".to_string(),
+        _ => return None,
+    };
+    let rest = url.strip_prefix("http://")?;
+    let (host_port, req_path) = rest.split_once('/').map(|(hp, p)| (hp, format!("/{p}"))).unwrap_or((rest, "/predict".to_string()));
+
+    let mut stream = match tokio::net::TcpStream::connect(host_port).await {
+        Ok(s) => s,
+        Err(_) => {
+            if !std::path::Path::new("ml/predict_server.py").is_file() {
+                return None;
+            }
+            let py = std::env::var("CADFORGE_PYTHON").unwrap_or_else(|_| {
+                if std::path::Path::new(".venv/Scripts/python.exe").is_file() {
+                    ".venv\\Scripts\\python.exe".to_string()
+                } else {
+                    "python".to_string()
+                }
+            });
+            let port = host_port.rsplit_once(':').map(|(_, p)| p).unwrap_or("8788");
+            let mut srv = std::process::Command::new(&py);
+            srv.arg("ml/predict_server.py")
+                .env("CADFORGE_VISION_PORT", port)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            if let Ok(cuda_vis) = std::env::var("CUDA_VISIBLE_DEVICES") {
+                srv.env("CUDA_VISIBLE_DEVICES", cuda_vis);
+            }
+            if srv.spawn().is_err() {
+                return None;
+            }
+            let mut connected = None;
+            for _ in 0..24 {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                if let Ok(s) = tokio::net::TcpStream::connect(host_port).await {
+                    connected = Some(s);
+                    break;
+                }
+            }
+            connected?
+        }
+    };
+
+    let payload = serde_json::json!({
+        "image_path": image_path.map(|p| p.to_string_lossy().to_string()),
+        "images_manifest": manifest.map(|p| p.to_string_lossy().to_string()),
+        "width": w,
+        "height": h,
+        "prompt": prompt,
+        "adapter": adapter,
+        "model": model,
+    });
+    let body = payload.to_string();
+    let req = format!(
+        "POST {req_path} HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    if let Err(e) = stream.write_all(req.as_bytes()).await {
+        return Some(Err(format!("vision server write failed: {e}")));
+    }
+    let mut raw = Vec::new();
+    if let Err(e) = stream.read_to_end(&mut raw).await {
+        return Some(Err(format!("vision server read failed: {e}")));
+    }
+    let text = String::from_utf8_lossy(&raw);
+    let (head, resp_body) = match text.split_once("\r\n\r\n") {
+        Some(parts) => parts,
+        None => return Some(Err("malformed response from vision server".to_string())),
+    };
+    let status_line = head.lines().next().unwrap_or("");
+    if !status_line.contains(" 200 ") {
+        return Some(Err(format!("vision server {status_line}: {}", resp_body.trim())));
+    }
+    match serde_json::from_str::<crate::vision::Inference>(resp_body) {
+        Ok(mut inf) => {
+            inf.source = format!("vram-server: {cmd}");
+            Some(Ok(inf))
+        }
+        Err(e) => Some(Err(format!("invalid JSON from vision server: {e}"))),
+    }
+}
+
 async fn vision_command(
     cmd: &str,
     adapter: Option<&str>,
@@ -976,6 +1075,13 @@ async fn vision_command(
         std::fs::write(&p, rgba).map_err(|e| format!("could not stage the picture: {e}"))?;
         Some(p)
     };
+
+    if let Some(res) = try_vision_server(cmd, adapter, model, path.as_deref(), w, h, prompt, manifest).await {
+        if let Some(p) = &path {
+            let _ = std::fs::remove_file(p);
+        }
+        return res;
+    }
 
     let mut command = if cfg!(windows) {
         let mut c = tokio::process::Command::new("cmd");
@@ -1943,6 +2049,315 @@ async fn datasets_album(State(app): State<Arc<App>>) -> Json<serde_json::Value> 
     Json(serde_json::json!({ "items": items }))
 }
 
+async fn solidcraft_status() -> impl IntoResponse {
+    let py = std::env::var("CADFORGE_PYTHON").unwrap_or_else(|_| "python".to_string());
+    let out = tokio::process::Command::new(&py)
+        .args(["scripts/solidcraft_bridge.py", "--status"])
+        .output()
+        .await;
+    match out {
+        Ok(o) if o.status.success() => {
+            let v: serde_json::Value = serde_json::from_slice(&o.stdout)
+                .unwrap_or_else(|_| serde_json::json!({"installed": false}));
+            (StatusCode::OK, Json(v)).into_response()
+        }
+        _ => (StatusCode::OK, Json(serde_json::json!({"installed": false}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct SolidCraftExecBody {
+    program: serde_json::Value,
+    out: Option<String>,
+    save: Option<String>,
+}
+
+async fn solidcraft_execute(Json(body): Json<SolidCraftExecBody>) -> impl IntoResponse {
+    let py = std::env::var("CADFORGE_PYTHON").unwrap_or_else(|_| "python".to_string());
+    let tmp = std::env::temp_dir().join(format!("cadforge-sc-{}.json", uuid::Uuid::new_v4()));
+    if let Err(e) = std::fs::write(&tmp, body.program.to_string()) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"ok": false, "error": e.to_string()}))).into_response();
+    }
+    let mut cmd = tokio::process::Command::new(&py);
+    cmd.arg("scripts/solidcraft_bridge.py").arg("--program").arg(&tmp);
+    if let Some(out) = &body.out {
+        cmd.arg("--out").arg(out);
+    }
+    if let Some(save) = &body.save {
+        cmd.arg("--save").arg(save);
+    }
+    let out = cmd.output().await;
+    let _ = std::fs::remove_file(&tmp);
+    match out {
+        Ok(o) => {
+            let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|_| {
+                serde_json::json!({
+                    "ok": o.status.success(),
+                    "stdout": String::from_utf8_lossy(&o.stdout).to_string(),
+                    "stderr": String::from_utf8_lossy(&o.stderr).to_string(),
+                })
+            });
+            let code = if o.status.success() { StatusCode::OK } else { StatusCode::BAD_REQUEST };
+            (code, Json(v)).into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"ok": false, "error": e.to_string()}))).into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct ScannerConfigBody {
+    default_db: Option<String>,
+    folders: Option<Vec<String>>,
+    urls: Option<Vec<String>>,
+}
+
+fn read_scanner_config_file() -> serde_json::Value {
+    let p = std::path::Path::new("data/scanner_config.json");
+    if let Ok(raw) = std::fs::read_to_string(p) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            return v;
+        }
+    }
+    serde_json::json!({
+        "default_db": "E:\\CAD_DATABASE",
+        "folders": ["data/assets", "data/dataset_1000parts"],
+        "urls": []
+    })
+}
+
+fn active_cad_db_path() -> std::path::PathBuf {
+    let cfg = read_scanner_config_file();
+    let p = cfg.get("default_db").and_then(|v| v.as_str()).unwrap_or("E:\\CAD_DATABASE");
+    std::path::PathBuf::from(p)
+}
+
+async fn scanner_config_get() -> impl IntoResponse {
+    let mut cfg = read_scanner_config_file();
+    let db_path = active_cad_db_path();
+    let idx_path = db_path.join("index.json");
+    if let Ok(raw) = std::fs::read_to_string(&idx_path) {
+        if let Ok(idx) = serde_json::from_str::<serde_json::Value>(&raw) {
+            cfg["index_summary"] = serde_json::json!({
+                "parts_count": idx.get("parts_count").cloned().unwrap_or(serde_json::json!(0)),
+                "assemblies_count": idx.get("assemblies_count").cloned().unwrap_or(serde_json::json!(0)),
+                "stats": idx.get("stats").cloned().unwrap_or(serde_json::json!({})),
+                "elapsed_s": idx.get("elapsed_s").cloned().unwrap_or(serde_json::json!(0)),
+            });
+        }
+    }
+    (StatusCode::OK, Json(cfg)).into_response()
+}
+
+async fn scanner_config_set(Json(body): Json<ScannerConfigBody>) -> impl IntoResponse {
+    let mut cur = read_scanner_config_file();
+    if let Some(db) = body.default_db {
+        let trimmed = db.trim();
+        if !trimmed.is_empty() {
+            cur["default_db"] = serde_json::json!(trimmed);
+        }
+    }
+    if let Some(folders) = body.folders {
+        cur["folders"] = serde_json::json!(folders);
+    }
+    if let Some(urls) = body.urls {
+        cur["urls"] = serde_json::json!(urls);
+    }
+    let _ = std::fs::create_dir_all("data");
+    if let Err(e) = std::fs::write("data/scanner_config.json", serde_json::to_string_pretty(&cur).unwrap_or_default()) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"ok": false, "error": e.to_string()}))).into_response();
+    }
+    (StatusCode::OK, Json(cur)).into_response()
+}
+
+async fn scanner_progress() -> impl IntoResponse {
+    let p = active_cad_db_path().join("scan_progress.json");
+    if let Ok(raw) = std::fs::read_to_string(&p) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            return (StatusCode::OK, Json(v)).into_response();
+        }
+    }
+    (StatusCode::OK, Json(serde_json::json!({
+        "running": false,
+        "scanned": 0,
+        "accepted_parts": 0,
+        "accepted_assemblies": 0,
+        "rejected": 0,
+        "current_file": ""
+    }))).into_response()
+}
+
+async fn scanner_run() -> impl IntoResponse {
+    let py = std::env::var("CADFORGE_PYTHON").unwrap_or_else(|_| "python".to_string());
+    let out = tokio::process::Command::new(&py)
+        .args(["scripts/cad_scanner.py", "--use-config", "--copy-files"])
+        .output()
+        .await;
+    match out {
+        Ok(o) => {
+            let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|_| {
+                serde_json::json!({
+                    "ok": o.status.success(),
+                    "stdout": String::from_utf8_lossy(&o.stdout).to_string(),
+                    "stderr": String::from_utf8_lossy(&o.stderr).to_string(),
+                })
+            });
+            let code = if o.status.success() { StatusCode::OK } else { StatusCode::BAD_REQUEST };
+            (code, Json(v)).into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"ok": false, "error": e.to_string()}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct EngramSearchQuery {
+    q: Option<String>,
+    kind: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn engram_search(Query(q): Query<EngramSearchQuery>) -> impl IntoResponse {
+    let db_path = active_cad_db_path();
+    match crate::engram::EngramDb::load(&db_path) {
+        Ok(db) => {
+            let limit = q.limit.unwrap_or(20);
+            let mut hits = db.lookup(
+                q.q.as_deref().unwrap_or(""),
+                q.kind.as_deref(),
+                limit,
+            );
+            let mut note = String::new();
+            if hits.is_empty() && db.entries.len() > limit {
+                // No exact match: show what the database does hold rather than
+                // a silent zero, so the Lookup button always answers something.
+                note = "no exact match — showing all indexed entries".to_string();
+                for e in db.entries.iter().take(limit) {
+                    hits.push(crate::engram::EngramHit {
+                        id: e.id.clone(),
+                        name: e.name.clone(),
+                        kind: e.kind.clone(),
+                        format: e.format.clone(),
+                        features: e.features.clone(),
+                        source_path: e.source_path.clone(),
+                        score: 0.0,
+                        matched_terms: vec![],
+                    });
+                }
+            }
+            (StatusCode::OK, Json(serde_json::json!({
+                "db_root": db.db_root,
+                "total_entries": db.entries.len(),
+                "hits": hits,
+                "note": note,
+            }))).into_response()
+        }
+        Err(e) => (StatusCode::OK, Json(serde_json::json!({
+            "db_root": db_path.to_string_lossy(),
+            "total_entries": 0,
+            "hits": [],
+            "note": e,
+        }))).into_response(),
+    }
+}
+
+async fn engram_optimize() -> impl IntoResponse {
+    let db_path = active_cad_db_path();
+    match crate::engram::EngramDb::load(&db_path).and_then(|db| db.optimize_and_save()) {
+        Ok(report) => (StatusCode::OK, Json(report)).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"ok": false, "error": e}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct PlannerGenerateBody {
+    prompt: String,
+    density_g_cm3: Option<f64>,
+}
+
+async fn planner_generate(Json(body): Json<PlannerGenerateBody>) -> impl IntoResponse {
+    let db_path = active_cad_db_path();
+    let density = body.density_g_cm3.unwrap_or(2.70);
+    let out = crate::planner::plan_and_build(&body.prompt, &db_path, density);
+    (StatusCode::OK, Json(out)).into_response()
+}
+
+#[derive(Deserialize)]
+struct PlannerAdaptBody {
+    prompt: String,
+    density_g_cm3: Option<f64>,
+}
+
+/// Template retrieval + parameter-diff adaptation: when the engram holds a
+/// similar part (a 25 mm cube) but not the one asked for (10 mm), retrieve it,
+/// diff its dimensions against the request and iterate proposals until the
+/// rebuilt mesh passes the fit checks.
+async fn planner_adapt(Json(body): Json<PlannerAdaptBody>) -> impl IntoResponse {
+    let db_path = active_cad_db_path();
+    let report =
+        crate::adapt::adapt_and_build(&body.prompt, &db_path, body.density_g_cm3.unwrap_or(7.85));
+    (StatusCode::OK, Json(report)).into_response()
+}
+
+#[derive(serde::Serialize)]
+struct PickFolderReply {
+    ok: bool,
+    path: String,
+    cancelled: bool,
+    error: String,
+}
+
+/// The studio runs in a browser tab, and a browser tab cannot show a native
+/// folder picker by itself. Let the OS show one: spawn the Windows folder
+/// dialog and hand the chosen path back to the page.
+async fn pick_folder() -> impl IntoResponse {
+    let script = "Add-Type -AssemblyName System.Windows.Forms; \
+        $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+        $d.Description = 'Choose the CAD folder to add to cadforge'; \
+        $d.ShowNewFolderButton = $true; \
+        if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }";
+    let reply = match std::process::Command::new("powershell")
+        .args(["-NoProfile", "-STA", "-Command", script])
+        .output()
+    {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if !stdout.is_empty() {
+                PickFolderReply { ok: true, path: stdout, cancelled: false, error: String::new() }
+            } else if !stderr.is_empty() {
+                PickFolderReply { ok: false, path: String::new(), cancelled: false, error: stderr }
+            } else {
+                PickFolderReply { ok: false, path: String::new(), cancelled: true, error: String::new() }
+            }
+        }
+        Err(e) => PickFolderReply { ok: false, path: String::new(), cancelled: false, error: e.to_string() },
+    };
+    (StatusCode::OK, Json(reply)).into_response()
+}
+
+#[derive(Deserialize)]
+struct PlannerScoreBody {
+    name: String,
+    kind: String,
+    score: f64,
+    features: Vec<String>,
+    program: crate::ops::Program,
+}
+
+async fn planner_score(Json(body): Json<PlannerScoreBody>) -> impl IntoResponse {
+    let db_path = active_cad_db_path();
+    match crate::planner::record_scored_engram(
+        &db_path,
+        &body.name,
+        &body.kind,
+        body.score,
+        body.features,
+        &body.program,
+    ) {
+        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"ok": false, "error": e}))).into_response(),
+    }
+}
+
 pub fn router(app: Arc<App>) -> axum::Router {
     use axum::extract::DefaultBodyLimit;
     use axum::routing::{delete, get, post, put};
@@ -1956,6 +2371,17 @@ pub fn router(app: Arc<App>) -> axum::Router {
         .route("/api/rebuild", post(rebuild))
         .route("/api/codegen", post(codegen))
         .route("/api/export", post(export_part))
+        .route("/api/solidcraft/status", get(solidcraft_status))
+        .route("/api/solidcraft/execute", post(solidcraft_execute))
+        .route("/api/scanner/config", get(scanner_config_get).post(scanner_config_set))
+        .route("/api/scanner/scan", post(scanner_run))
+        .route("/api/scanner/progress", get(scanner_progress))
+        .route("/api/engram/search", get(engram_search))
+        .route("/api/engram/optimize", post(engram_optimize))
+        .route("/api/planner/generate", post(planner_generate))
+        .route("/api/planner/adapt", post(planner_adapt))
+        .route("/api/pick-folder", post(pick_folder))
+        .route("/api/planner/score", post(planner_score))
         .route("/api/tensorboard", post(launch_tensorboard))
         .route("/api/events", get(events))
         .route("/api/assets/events", get(asset_events))

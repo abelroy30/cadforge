@@ -998,7 +998,23 @@ def sft_main():
 
 # ---------------------------------------------------------------------- main
 
+def _unload_predict_server():
+    """Ask the persistent VRAM inference server (if running) to release VRAM before training."""
+    port = os.environ.get("CADFORGE_VISION_PORT", "8788")
+    url = f"http://127.0.0.1:{port}/unload"
+    try:
+        import urllib.request
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        req = urllib.request.Request(url, data=b"{}", method="POST")
+        with opener.open(req, timeout=2) as resp:
+            resp.read()
+        print("[train] unloaded persistent inference server from VRAM", flush=True)
+    except Exception:
+        pass
+
+
 def main():
+    _unload_predict_server()
     mode = (env("CADFORGE_MODE", "grpo") or "grpo").strip().lower()
     if mode == "sft":
         return sft_main()

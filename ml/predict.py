@@ -106,7 +106,7 @@ def describe(program):
     return steps
 
 
-def parse_program(text):
+def parse_program(text, on_fail=fail):
     """Pull the JSON object out of whatever the model wrapped it in."""
     # Strip markdown code blocks if present
     cleaned = text.strip()
@@ -120,7 +120,7 @@ def parse_program(text):
     start = cleaned.find("{")
     end = cleaned.rfind("}")
     if start < 0:
-        fail("the model did not return a JSON object: " + text.strip()[:400])
+        on_fail("the model did not return a JSON object: " + text.strip()[:400])
     
     # If cut off before closing brace, attempt to close open braces
     candidate_json = cleaned[start : end + 1] if end > start else cleaned[start:]
@@ -147,9 +147,9 @@ def parse_program(text):
         if recovered and recovered.get("ops"):
             program = recovered
         else:
-            fail(f"the model's JSON did not parse ({exc})")
+            on_fail(f"the model's JSON did not parse ({exc})")
     if not program.get("ops"):
-        fail("the model returned a program with no operations")
+        on_fail("the model returned a program with no operations")
     program["version"] = int(program.get("version", 1))
     program.setdefault("units", "mm")
 

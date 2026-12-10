@@ -10,3 +10,5 @@ __pycache__/
 samples/
 models/
 runs/
+nul
+screenshots/profile_*/

@@ -2,21 +2,26 @@
 //! generate parametric CAD. This is the walking skeleton: upload real parts,
 //! see them in a 3D viewport, and run the training pipeline end to end.
 
+mod adapt;
 mod api;
+mod cad_math;
 mod dataset;
 mod drawing;
+mod engram;
 mod freecad;
 mod ingest;
 mod model;
 mod ole;
 mod ops;
 mod pipeline;
+mod planner;
 mod propset;
 mod reward;
 mod score;
 mod sldworks;
 mod solid;
 mod step;
+mod step_writer;
 mod stl;
 mod swhist;
 mod swmacro;

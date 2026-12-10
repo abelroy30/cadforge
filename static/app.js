@@ -1386,7 +1386,7 @@ async function openCompareModal(tabOverride) {
         try { await fetchCodegen(lastPrediction.program); } catch (_) {}
       }
     } else {
-      outSteps.append(el("p", "hint", "Run 'Show the steps' in the Inspect tab first to generate CAD operations and code."));
+      outSteps.append(el("p", "hint", "Run 'Generate CAD steps' in the Generate tab first to generate CAD operations and code."));
     }
   }
   if (tabOverride) activeCodeTab = tabOverride;
@@ -2031,8 +2031,14 @@ function renderSources() {
 
 async function addSource() {
   const input = $("#source-path");
-  const path = (input.value || "").trim();
-  if (!path) { input.focus(); return; }
+  let path = (input.value || "").trim();
+  if (!path) {
+    // No typed path: open the OS folder dialog instead of silently doing nothing.
+    const picked = await pickFolderViaOS();
+    if (!picked) { input.focus(); return; }
+    path = picked;
+    input.value = picked;
+  }
   const btn = $("#btn-source");
   btn.disabled = true;
   btn.textContent = "Adding…";
@@ -2049,6 +2055,18 @@ async function addSource() {
   } finally {
     btn.disabled = false;
     btn.textContent = "Add folder";
+  }
+}
+
+async function pickFolderViaOS() {
+  try {
+    const r = await api("/api/pick-folder", { method: "POST" });
+    if (r && r.ok && r.path) return r.path;
+    if (r && r.error) alert("Folder picker failed: " + r.error);
+    return null;
+  } catch (err) {
+    alert("Folder picker failed: " + err.message);
+    return null;
   }
 }
 
@@ -2207,7 +2225,7 @@ function wire() {
   }));
   $("#btn-fit").addEventListener("click", fitView);
   $("#btn-grid").addEventListener("click", () => { gridHelper.visible = !gridHelper.visible; });
-  $("#btn-capture").addEventListener("click", () => captureViews("views"));
+  // capture-views button intentionally removed per compact 3D viewport layout
   $("#btn-drawing").addEventListener("click", () => captureViews("drawing"));
   $("#btn-clear-activity").addEventListener("click", () => {
     UPLOADS.length = 0;
@@ -2413,6 +2431,19 @@ function wire() {
     });
   }
 
+  // Settings & integrations modal: rewards, scoring and system live here, out
+  // of the way of the three daily jobs in the side panels.
+  const btnSettings = $("#btn-settings");
+  if (btnSettings) btnSettings.addEventListener("click", () => { $("#settings-modal").hidden = false; });
+  const btnSettingsClose = $("#btn-settings-close");
+  if (btnSettingsClose) btnSettingsClose.addEventListener("click", () => { $("#settings-modal").hidden = true; });
+  const settingsModal = $("#settings-modal");
+  if (settingsModal) {
+    settingsModal.addEventListener("click", (e) => {
+      if (e.target === settingsModal) settingsModal.hidden = true;
+    });
+  }
+
   const btnTb = $("#btn-tensorboard");
   if (btnTb) {
     btnTb.addEventListener("click", async () => {
@@ -2517,8 +2548,13 @@ function wire() {
   if (btnDsAdd) {
     btnDsAdd.addEventListener("click", async () => {
       const inp = $("#ds-folder-path");
-      const path = inp ? inp.value.trim() : "";
-      if (!path) return;
+      let path = inp ? inp.value.trim() : "";
+      if (!path) {
+        const picked = await pickFolderViaOS();
+        if (!picked) return;
+        path = picked;
+        if (inp) inp.value = picked;
+      }
       btnDsAdd.disabled = true;
       try {
         const s = await api("/api/sources", {
@@ -2634,8 +2670,251 @@ function wire() {
     } else if (e.key === "3") {
       const b = document.querySelector(".tool[data-view='both']");
       if (b) b.click();
+    } else if (e.key === "Escape") {
+      document.querySelectorAll(".modal-backdrop").forEach((m) => { m.hidden = true; });
     }
   });
+}
+
+async function initCadScannerAndEngram() {
+  const dbInput = $("#cad-db-root");
+  const folderInput = $("#cad-scan-folder");
+  const urlInput = $("#cad-scan-url");
+  const foldersList = $("#cad-scan-folders");
+  const urlsList = $("#cad-scan-urls");
+  const logEl = $("#cad-scan-log");
+  const queryInput = $("#engram-query");
+  const resultsEl = $("#engram-results");
+  if (!dbInput || !foldersList) return;
+
+  const scanBar = $("#cad-scan-bar");
+  const scanStage = $("#cad-scan-stage");
+  let cfg = { default_db: "E:\\CAD_DATABASE", folders: [], urls: [] };
+
+  function renderLists() {
+    dbInput.value = cfg.default_db || "data/cad_db";
+    foldersList.innerHTML = "";
+    (cfg.folders || []).forEach((f, idx) => {
+      const row = document.createElement("div");
+      row.className = "item";
+      const span = document.createElement("span");
+      span.textContent = f;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "mini";
+      rm.title = "Remove folder from scan list";
+      rm.textContent = "Remove";
+      rm.onclick = async () => {
+        cfg.folders.splice(idx, 1);
+        await saveCfg();
+      };
+      row.append(span, rm);
+      foldersList.appendChild(row);
+    });
+
+    urlsList.innerHTML = "";
+    (cfg.urls || []).forEach((u, idx) => {
+      const row = document.createElement("div");
+      row.className = "item";
+      const span = document.createElement("span");
+      span.textContent = u;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "mini";
+      rm.title = "Remove URL from scan list";
+      rm.textContent = "Remove";
+      rm.onclick = async () => {
+        cfg.urls.splice(idx, 1);
+        await saveCfg();
+      };
+      row.append(span, rm);
+      urlsList.appendChild(row);
+    });
+  }
+
+  async function saveCfg() {
+    const res = await fetch("/api/scanner/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        default_db: dbInput.value.trim() || "data/cad_db",
+        folders: cfg.folders || [],
+        urls: cfg.urls || [],
+      }),
+    });
+    if (res.ok) cfg = await res.json();
+    renderLists();
+  }
+
+  async function loadCfg() {
+    try {
+      const res = await fetch("/api/scanner/config");
+      if (!res.ok) return;
+      cfg = await res.json();
+      renderLists();
+      if (cfg.index_summary) {
+        const s = cfg.index_summary;
+        logEl.textContent = `DB: ${cfg.default_db} | Parts: ${s.parts_count} | Assemblies: ${s.assemblies_count}`;
+      }
+    } catch (_) {}
+  }
+
+  $("#btn-cad-db-save").onclick = async () => {
+    await saveCfg();
+    logEl.textContent = `Saved default DB path: ${cfg.default_db}`;
+  };
+  $("#btn-cad-add-folder").onclick = async () => {
+    let val = (folderInput.value || "").trim();
+    if (!val) {
+      const picked = await pickFolderViaOS();
+      if (!picked) return;
+      val = picked;
+      folderInput.value = picked;
+    }
+    if (!cfg.folders.includes(val)) cfg.folders.push(val);
+    folderInput.value = "";
+    await saveCfg();
+  };
+  $("#btn-cad-add-url").onclick = async () => {
+    const val = (urlInput.value || "").trim();
+    if (!val) return;
+    if (!cfg.urls.includes(val)) cfg.urls.push(val);
+    urlInput.value = "";
+    await saveCfg();
+  };
+  $("#btn-cad-scan").onclick = async () => {
+    logEl.textContent = "Scanning folders & resolving web sources...";
+    if (scanStage) scanStage.textContent = "scanning...";
+    if (scanBar) scanBar.style.width = "10%";
+    await saveCfg();
+    const poller = setInterval(async () => {
+      try {
+        const pr = await fetch("/api/scanner/progress");
+        if (!pr.ok) return;
+        const p = await pr.json();
+        if (scanStage) {
+          scanStage.textContent = `scanned ${p.scanned} | parts ${p.accepted_parts} | assemblies ${p.accepted_assemblies} | ${p.current_file || ""}`;
+        }
+        if (scanBar && p.scanned > 0) {
+          scanBar.style.width = Math.min(95, 10 + (p.scanned % 85)) + "%";
+        }
+      } catch (_) {}
+    }, 500);
+    try {
+      const res = await fetch("/api/scanner/scan", { method: "POST" });
+      const data = await res.json();
+      logEl.textContent = JSON.stringify(data, null, 2);
+      if (scanBar) scanBar.style.width = "100%";
+      if (scanStage) scanStage.textContent = `done: ${data.parts_count || 0} parts, ${data.assemblies_count || 0} assemblies`;
+    } finally {
+      clearInterval(poller);
+    }
+  };
+  $("#btn-engram-optimize").onclick = async () => {
+    logEl.textContent = "Deduplicating & streamlining Engram DB...";
+    const res = await fetch("/api/engram/optimize", { method: "POST" });
+    const data = await res.json();
+    logEl.textContent = JSON.stringify(data, null, 2);
+  };
+  $("#btn-engram-search").onclick = async () => {
+    const q = encodeURIComponent((queryInput.value || "").trim());
+    const res = await fetch(`/api/engram/search?q=${q}&limit=15`);
+    const data = await res.json();
+    resultsEl.innerHTML = "";
+    (data.hits || []).forEach((h) => {
+      const row = document.createElement("div");
+      row.className = "item";
+      row.textContent = `[${h.kind}] ${h.name} (${h.format}) — ${(h.features || []).join(", ")}`;
+      resultsEl.appendChild(row);
+    });
+    if (data.note) {
+      logEl.textContent = data.note;
+    } else if (!(data.hits || []).length) {
+      logEl.textContent = "No matching Engram entries found.";
+    }
+  };
+
+  await loadCfg();
+
+  // Wire Viewport inline prompt + Generate, Floating Train, Rewards, and Embedded TensorBoard
+  const vpPrompt = $("#vp-prompt");
+  const vpGen = $("#vp-generate");
+  const visPrompt = $("#vision-prompt");
+  if (vpPrompt && visPrompt) {
+    vpPrompt.addEventListener("input", () => { visPrompt.value = vpPrompt.value; });
+    visPrompt.addEventListener("input", () => { vpPrompt.value = visPrompt.value; });
+  }
+  if (vpGen) {
+    vpGen.onclick = async () => {
+      const p = (vpPrompt && vpPrompt.value.trim()) || (visPrompt && visPrompt.value.trim()) || "";
+      if (!p) { setReadout("type a CAD prompt first"); return; }
+      setReadout("planning via Engram + Math...");
+      try {
+        let adapted = null;
+        try {
+          const ares = await fetch("/api/planner/adapt", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ prompt: p }),
+          });
+          if (ares.ok) adapted = await ares.json();
+        } catch (e) { adapted = null; }
+        if (adapted && adapted.adapted && adapted.program) {
+          const b = adapted.iterations[adapted.best_step] || {};
+          const d = adapted.delta || {};
+          const fmt = (k) => (d[k] ? `${d[k][0]}→${d[k][1]} mm` : "?");
+          setReadout(`adapted from '${adapted.template_name}': Δ L ${fmt("length_mm")}, W ${fmt("width_mm")}, T ${fmt("thickness_mm")} · proposal ${adapted.best_step + 1}/${adapted.iterations.length} · score ${(adapted.best_score || 0).toFixed(2)} · ${b.note || ""}`);
+          await fetch("/api/rebuild", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ program: adapted.program }),
+          }).then(() => refresh());
+          return;
+        }
+        const res = await fetch("/api/planner/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: p }),
+        });
+        if (res.ok) {
+          const out = await res.json();
+          setReadout(`${out.spec.intent_kind}: ${out.triangle_count} tris, ${out.volume_mm3.toFixed(1)} mm3, ${out.estimated_mass_g.toFixed(1)} g`);
+          if ($("#vision-status")) $("#vision-status").textContent = `Planned ${out.spec.intent_kind} (${out.spec.math_equations_applied.join("; ")})`;
+          if (out.program) {
+            await fetch("/api/rebuild", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ program: out.program }),
+            }).then(() => refresh());
+          }
+        }
+      } catch (e) { setReadout("planner error: " + e); }
+    };
+  }
+  if ($("#btn-float-train")) {
+    $("#btn-float-train").onclick = () => {
+      const qt = $("#btn-quick-train");
+      if (qt) qt.click();
+    };
+  }
+  if ($("#btn-open-rewards")) {
+    $("#btn-open-rewards").onclick = () => {
+      const bs = $("#btn-settings");
+      if (bs) bs.click();
+    };
+  }
+  const tbFrame = $("#tb-frame");
+  const tbEmbed = $("#btn-tb-embed");
+  async function loadEmbeddedTensorboard() {
+    try {
+      await fetch("/api/tensorboard", { method: "POST" });
+    } catch (_) {}
+    if (tbFrame) {
+      const base = window.location.protocol + "//" + window.location.hostname + ":6006";
+      tbFrame.src = base;
+    }
+  }
+  if (tbEmbed) tbEmbed.onclick = loadEmbeddedTensorboard;
 }
 
 (async function main() {
@@ -2643,6 +2922,7 @@ function wire() {
   wire();
   wireFilters();
   setupVision();
+  initCadScannerAndEngram();
   const initHash = (location.hash || "").replace(/^#/, "");
   if (initHash) {
     const matchingTab = document.querySelector(".tabs .tab[data-tab='" + initHash + "']");
